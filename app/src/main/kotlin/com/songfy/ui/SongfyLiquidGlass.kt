@@ -1,9 +1,9 @@
 package com.songfy.ui
 
+import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
 import android.provider.Settings
-import android.view.WindowManager
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
@@ -87,6 +87,15 @@ const val STRETCH = 0.16f          // lebar nambah 16% pas pill di tengah perjal
 const val SQUASH = STRETCH / 2f    // tinggi nyusut setengahnya (8%)
 const val FLING_PROJECTION = 0.12f // detik; seberapa jauh lemparan jari "diproyeksikan"
 
+@Volatile
+private var cachedReducedTransparency: Boolean? = null
+
+@Volatile
+private var cachedHighContrast: Boolean? = null
+
+@Volatile
+private var cachedIsLowTierDevice: Boolean? = null
+
 /**
  * True when the system accessibility "Reduce transparency" or "Disable window blurs" is active.
  * Apple Design: "make translucent surfaces frostier/solid: raise background opacity, drop the blur."
@@ -95,11 +104,9 @@ const val FLING_PROJECTION = 0.12f // detik; seberapa jauh lemparan jari "diproy
 fun rememberReducedTransparency(): Boolean {
     val context = LocalContext.current
     return remember(context) {
-        val cr = context.contentResolver
-        val settingReduce = runCatching {
-            Settings.Secure.getInt(cr, "accessibility_reduce_transparency", 0) == 1
-        }.getOrDefault(false)
-        settingReduce
+        cachedReducedTransparency ?: runCatching {
+            Settings.Secure.getInt(context.contentResolver, "accessibility_reduce_transparency", 0) == 1
+        }.getOrDefault(false).also { cachedReducedTransparency = it }
     }
 }
 
@@ -111,29 +118,56 @@ fun rememberReducedTransparency(): Boolean {
 fun rememberHighContrast(): Boolean {
     val context = LocalContext.current
     return remember(context) {
-        val cr = context.contentResolver
-        val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
-        val highText = runCatching {
-            val method = am?.javaClass?.getMethod("isHighTextContrastEnabled")
-            method?.invoke(am) as? Boolean ?: false
-        }.getOrDefault(false)
-        val settingContrast = runCatching {
-            Settings.Secure.getInt(cr, "high_text_contrast_enabled", 0) == 1
-        }.getOrDefault(false)
-        highText || settingContrast
+        cachedHighContrast ?: run {
+            val cr = context.contentResolver
+            val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+            val highText = runCatching {
+                val method = am?.javaClass?.getMethod("isHighTextContrastEnabled")
+                method?.invoke(am) as? Boolean ?: false
+            }.getOrDefault(false)
+            val settingContrast = runCatching {
+                Settings.Secure.getInt(cr, "high_text_contrast_enabled", 0) == 1
+            }.getOrDefault(false)
+            (highText || settingContrast).also { cachedHighContrast = it }
+        }
+    }
+}
+
+/**
+ * True on low-RAM / entry-level devices (Android Go / isLowRamDevice or <= 4 GB physical RAM)
+ * where fullscreen LayerBackdrop capture + multi-pass RenderEffect blur/AGSL shader causes
+ * severe frame drops. Mid-high/flagship devices (6 GB+ RAM) keep full Liquid Glass & lens effects.
+ */
+@Composable
+fun rememberIsLowTierDevice(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        cachedIsLowTierDevice ?: run {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val isLowRam = am?.isLowRamDevice == true
+            val totalMemBytes = runCatching {
+                val info = ActivityManager.MemoryInfo()
+                am?.getMemoryInfo(info)
+                info.totalMem
+            }.getOrDefault(0L)
+            (isLowRam || (totalMemBytes in 1L until 4_600_000_000L)).also {
+                cachedIsLowTierDevice = it
+            }
+        }
     }
 }
 
 /**
  * Optimasi:
- * - Di bawah Android 12 (API 31) blur nggak dipakai sama sekali, diganti warna solid.
+ * - Di bawah Android 12 (API 31) atau di perangkat RAM <= 4GB, fullscreen LayerBackdrop dimatikan
+ *   dan diganti surface frosted ringan agar UI tetap 60fps.
  * - Sesuai prinsip Apple Design (§14):
  *   - prefers-reduced-transparency: naikkan opacity jadi lebih solid (0.96f), matikan blur.
  *   - prefers-contrast: latar belakang solid (1.0f) dengan border tegas berbobot 1.5dp.
  */
 val LocalSongfyBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 val LocalSongfyLiquidGlassEnabled = staticCompositionLocalOf { true }
-private val DefaultGlassHighlight: () -> Highlight = { Highlight.Default }
+private val DefaultGlassHighlight: () -> Highlight = { Highlight(width = 0.75.dp) }
 private val DefaultGlassShadow: () -> Shadow = { Shadow.Default }
 
 @Composable
@@ -145,8 +179,12 @@ fun Modifier.songfyLiquidGlass(
     highContrast: Boolean = rememberHighContrast(),
     exportedBackdrop: LayerBackdrop? = null,
 ): Modifier {
-    val tint = if (dark) Color(0xFF121212) else Color(0xFFFAFAFA)
     val liquidGlassEnabled = LocalSongfyLiquidGlassEnabled.current
+    val tint = if (!liquidGlassEnabled) {
+        if (dark) Color(0xFF18181D) else Color(0xFFF3F3F7)
+    } else {
+        if (dark) Color(0xFF121212) else Color(0xFFFAFAFA)
+    }
     val blurSupported = liquidGlassEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !reducedTransparency
     val backdrop = LocalSongfyBackdrop.current
 
@@ -154,22 +192,31 @@ fun Modifier.songfyLiquidGlass(
         val density = LocalDensity.current
         val resolutionScale = 0.20f
         val blurPx = with(density) { 8.dp.toPx() } * resolutionScale
-        val lensHeightPx = with(density) { (0.5f * 48f).dp.toPx() } * resolutionScale
-        val lensAmountPx = with(density) { (0.5f * 48f).dp.toPx() } * resolutionScale
-        val surfaceTintColor = tint.copy(alpha = 0.40f)
+        val lensHeightPx = with(density) { 14.dp.toPx() } * resolutionScale
+        val lensAmountPx = with(density) { 18.dp.toPx() } * resolutionScale
+        val surfaceTintColor = if (dark) {
+            Color(0xFF26262E).copy(alpha = 0.50f)
+        } else {
+            Color(0xFFFAFAFA).copy(alpha = 0.58f)
+        }
         val shapeLambda = remember(shape) { { shape } }
         val effectsLambda: com.songfy.ui.backdrop.BackdropEffectScope.() -> Unit =
-            remember(blurPx, lensHeightPx, lensAmountPx) {
+            remember(blurPx, lensHeightPx, lensAmountPx, dark) {
                 {
-                    colorControls(saturation = 1.35f)
+                    colorControls(
+                        brightness = if (dark) 0.04f else 0f,
+                        saturation = 1.35f,
+                    )
                     blur(blurPx)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        lens(
-                            refractionHeight = lensHeightPx,
-                            refractionAmount = lensAmountPx,
-                            depthEffect = false,
-                            chromaticAberration = false,
-                        )
+                        runCatching {
+                            lens(
+                                refractionHeight = lensHeightPx,
+                                refractionAmount = lensAmountPx,
+                                depthEffect = false,
+                                chromaticAberration = false,
+                            )
+                        }
                     }
                 }
             }
@@ -200,7 +247,7 @@ fun Modifier.songfyLiquidGlass(
 
     val backgroundAlpha = when {
         highContrast -> 1.0f
-        !liquidGlassEnabled -> 0.96f
+        !liquidGlassEnabled -> 1.0f
         reducedTransparency -> 0.96f
         blurSupported -> if (dark) 0.65f else 0.78f
         else -> 0.92f
@@ -218,7 +265,7 @@ fun Modifier.songfyLiquidGlass(
     val borderColor = when {
         highContrast -> if (dark) Color.White.copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.85f)
         dark -> Color.White.copy(alpha = 0.10f)
-        else -> Color.White.copy(alpha = 0.20f)
+        else -> Color.Black.copy(alpha = 0.10f)
     }
     val borderWidth = if (highContrast) 1.5.dp else 0.5.dp
 
@@ -226,6 +273,7 @@ fun Modifier.songfyLiquidGlass(
 }
 
 @Composable
+@androidx.compose.runtime.ReadOnlyComposable
 fun isSongfyDarkTheme(): Boolean = MaterialTheme.colorScheme.surface.luminance() < 0.5f
 
 @Composable

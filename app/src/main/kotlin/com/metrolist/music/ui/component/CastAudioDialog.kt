@@ -33,9 +33,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -94,8 +98,8 @@ fun CastAudioDialog(
     val isBluetoothActive = audioOutput.kind != SongfyOutputKind.PHONE && !isCasting
     val bluetoothName = audioOutput.deviceName ?: "Bluetooth Audio"
 
-    val scale = androidx.compose.ui.util.lerp(0.85f, 1f, animProgress)
-    val alpha = (animProgress * 1.5f).coerceIn(0f, 1f)
+    val scale = androidx.compose.ui.util.lerp(0.88f, 1f, animProgress)
+    val alpha = (animProgress * 1.45f).coerceIn(0f, 1f)
     val scrimAlpha = (animProgress * 0.45f).coerceIn(0f, 0.45f)
     val scrimInteractionSource = remember { MutableInteractionSource() }
 
@@ -110,15 +114,19 @@ fun CastAudioDialog(
                 interactionSource = scrimInteractionSource,
                 indication = null,
                 onClick = onDismiss,
-            ),
+            )
+            .systemBarsPadding()
+            .padding(vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth(0.92f)
+                .widthIn(max = 460.dp)
                 .graphicsLayer {
                     scaleX = scale
                     scaleY = scale
+                    translationY = (1f - animProgress) * 18.dp.toPx()
                     this.alpha = alpha
                 }
                 .songfyLiquidGlass(
@@ -132,6 +140,7 @@ fun CastAudioDialog(
                     enabled = true,
                     onClick = {},
                 )
+                .verticalScroll(rememberScrollState())
                 .padding(22.dp),
         ) {
             Column(

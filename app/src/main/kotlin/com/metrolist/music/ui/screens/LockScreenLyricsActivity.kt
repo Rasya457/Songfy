@@ -19,7 +19,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -61,6 +60,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -68,11 +68,14 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -82,15 +85,20 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -111,6 +119,13 @@ import com.metrolist.music.lyrics.LyricsUtils
 import com.metrolist.music.lyrics.SyncLine
 import com.metrolist.music.lyrics.toSyncLine
 import com.metrolist.music.playback.MusicService
+import com.metrolist.music.ui.component.KaraokeLine
+import com.metrolist.music.ui.component.LYRIC_SETTLE_MS
+import com.metrolist.music.ui.component.LYRIC_SWITCH_LEAD_MS
+import com.metrolist.music.ui.component.LyricEasing
+import com.metrolist.music.ui.component.buildEffectiveKaraokeWords
+import com.metrolist.music.ui.component.findActiveLyricIndex
+import com.metrolist.music.ui.component.lyricScrollLead
 import com.metrolist.music.utils.rememberPreference
 import com.songfy.ui.LocalSongfyBackdrop
 import com.songfy.ui.LocalSongfyLiquidGlassEnabled
@@ -120,6 +135,7 @@ import com.songfy.ui.songfyLiquidGlass
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -241,8 +257,6 @@ class LockScreenLyricsActivity : ComponentActivity() {
     }
 }
 
-private val SmoothLyricEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-
 @Composable
 private fun LockScreenLyricsContent(
     service: MusicService?,
@@ -356,7 +370,7 @@ private fun LockScreenLyricsContent(
         }
     }
 
-    // Poll playback position & state only while resumed (zero CPU work when screen turns off)
+    // Poll playback metadata/progress only while resumed (zero CPU work when screen turns off)
     LaunchedEffect(player, lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
@@ -368,7 +382,7 @@ private fun LockScreenLyricsContent(
                     durationMs = player.duration.coerceAtLeast(0L)
                     isPlaying = player.isPlaying
                 }
-                delay(if (isPlaying) 33L else 300L)
+                delay(if (isPlaying) 100L else 300L)
             }
         }
     }
@@ -380,33 +394,82 @@ private fun LockScreenLyricsContent(
     }
 
     val isUnsynced = parsedLyrics.firstOrNull()?.startMs?.let { it < 0L } == true
-    val activeIndex = remember(parsedLyrics, effectivePosMs, isUnsynced) {
-        if (parsedLyrics.isEmpty() || isUnsynced) -1
-        else parsedLyrics.indexOfLast { effectivePosMs + 350L >= it.startMs }
-    }
+    var smoothPosMs by remember(parsedLyrics) { mutableLongStateOf(0L) }
+    var activeIndex by remember(parsedLyrics) { mutableIntStateOf(-1) }
 
-    // Smoothly glide active lyric line into upper-center framing (matching reference: ~2 above, 3-4 below)
+    val currentIsPlaying = rememberUpdatedState(isPlaying)
+    val currentIsSeeking = rememberUpdatedState(isSeeking)
+    val currentSeekFraction = rememberUpdatedState(seekFraction)
+    val currentDurationMs = rememberUpdatedState(durationMs)
+    val currentPlayer = rememberUpdatedState(player)
+    val currentIsUnsynced = rememberUpdatedState(isUnsynced)
+
+    // VSYNC clock + sub-frame interpolator (identical to in-app SyncedLyricsView):
+    // active only while RESUMED and smoothPosMs is read ONLY inside KaraokeLine Canvas draw phase.
+    LaunchedEffect(parsedLyrics, lifecycleOwner) {
+        var lastRawPos = currentPlayer.value?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        var lastWallMs = System.currentTimeMillis()
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            lastRawPos = currentPlayer.value?.currentPosition?.coerceAtLeast(0L) ?: lastRawPos
+            lastWallMs = System.currentTimeMillis()
+            while (isActive) {
+                withFrameNanos {
+                    val interpolated = if (currentIsSeeking.value && currentDurationMs.value > 0L) {
+                        (currentSeekFraction.value * currentDurationMs.value).toLong()
+                    } else {
+                        val raw = currentPlayer.value?.currentPosition?.coerceAtLeast(0L) ?: lastRawPos
+                        val now = System.currentTimeMillis()
+                        if (raw != lastRawPos) {
+                            lastRawPos = raw
+                            lastWallMs = now
+                        }
+                        if (currentIsPlaying.value) {
+                            lastRawPos + (now - lastWallMs).coerceIn(0L, 450L)
+                        } else {
+                            lastRawPos
+                        }
+                    }
+                    smoothPosMs = interpolated
+                    val idx = if (currentIsUnsynced.value) {
+                        -1
+                    } else {
+                        findActiveLyricIndex(parsedLyrics, interpolated + LYRIC_SWITCH_LEAD_MS)
+                    }
+                    if (idx != activeIndex) activeIndex = idx
+                }
+            }
+        }
+    }
+    val smoothPositionProvider: () -> Long = remember(parsedLyrics) { { smoothPosMs } }
+
+    // Smoothly glide active lyric line into center framing matching in-app SyncedLyricsView
     LaunchedEffect(activeIndex, parsedLyrics) {
         if (activeIndex !in parsedLyrics.indices) return@LaunchedEffect
         val activeItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeIndex }
         if (activeItem != null) {
             val vp = listState.layoutInfo
-            val targetOffset = vp.viewportStartOffset + (vp.viewportEndOffset - vp.viewportStartOffset) * 0.38f - activeItem.size / 2f
-            listState.animateScrollBy(
-                value = activeItem.offset - targetOffset,
-                animationSpec = tween(durationMillis = 520, easing = SmoothLyricEasing),
-            )
+            val vpSpan = (vp.viewportEndOffset - vp.viewportStartOffset).toFloat()
+            val targetOffset = vp.viewportStartOffset + vpSpan * 0.42f - activeItem.size * 0.5f
+            val distance = activeItem.offset - targetOffset
+            if (abs(distance) > 2f) {
+                val span = lyricScrollLead(parsedLyrics, activeIndex)
+                listState.animateScrollBy(
+                    value = distance,
+                    animationSpec = tween(durationMillis = span, easing = LyricEasing),
+                )
+            }
         } else {
             val vpHeight = listState.layoutInfo.viewportSize.height
-            val approxOffset = if (vpHeight > 0) -(vpHeight * 0.28f).toInt() else -120
+            val approxOffset = if (vpHeight > 0) -(vpHeight * 0.38f).toInt() else -140
             listState.animateScrollToItem(index = activeIndex, scrollOffset = approxOffset)
             val settled = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeIndex }
             if (settled != null) {
                 val vp = listState.layoutInfo
-                val targetOffset = vp.viewportStartOffset + (vp.viewportEndOffset - vp.viewportStartOffset) * 0.38f - settled.size / 2f
+                val vpSpan = (vp.viewportEndOffset - vp.viewportStartOffset).toFloat()
+                val targetOffset = vp.viewportStartOffset + vpSpan * 0.42f - settled.size * 0.5f
                 listState.animateScrollBy(
                     value = settled.offset - targetOffset,
-                    animationSpec = tween(durationMillis = 480, easing = SmoothLyricEasing),
+                    animationSpec = tween(durationMillis = LYRIC_SETTLE_MS, easing = LyricEasing),
                 )
             }
         }
@@ -559,6 +622,21 @@ private fun LockScreenLyricsContent(
                     if (parsedLyrics.isEmpty()) {
                         LockScreenTransitionDots(progress = 0.36f)
                     } else {
+                        val enableBlur = !com.songfy.ui.rememberIsLowTierDevice()
+                        val lyricTextStyle = LocalTextStyle.current.copy(
+                            fontSize = lyricFontSize,
+                            lineHeight = lyricLineHeight,
+                            fontWeight = FontWeight.Bold,
+                            fontStyle = FontStyle.Normal,
+                            letterSpacing = (-0.5).sp,
+                            textAlign = TextAlign.Center,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            lineHeightStyle = LineHeightStyle(
+                                alignment = LineHeightStyle.Alignment.Center,
+                                trim = LineHeightStyle.Trim.Both,
+                            ),
+                        )
+
                         LazyColumn(
                             state = listState,
                             userScrollEnabled = false,
@@ -588,52 +666,55 @@ private fun LockScreenLyricsContent(
                                 key = { idx, line -> "${idx}_${line.startMs}" },
                             ) { index, line ->
                                 val isCurrent = index == activeIndex
-                                val delta = if (activeIndex >= 0) index - activeIndex else index
-                                val absDelta = abs(delta)
+                                val distance = if (activeIndex >= 0) abs(index - activeIndex) else 2
 
-                                // Continuous smooth distance falloff (no hard line cutoff, fills full viewport cleanly)
                                 val targetAlpha = when {
                                     isUnsynced -> 0.90f
-                                    absDelta == 0 -> 0.98f
-                                    absDelta == 1 -> 0.62f
-                                    absDelta == 2 -> 0.40f
-                                    absDelta == 3 -> 0.26f
-                                    else -> 0.14f
+                                    isCurrent -> 1.0f
+                                    distance == 1 -> 0.45f
+                                    distance == 2 -> 0.28f
+                                    else -> 0.16f
                                 }
                                 val animatedAlpha by animateFloatAsState(
                                     targetValue = targetAlpha,
-                                    animationSpec = tween(520, easing = SmoothLyricEasing),
+                                    animationSpec = tween(durationMillis = LYRIC_SETTLE_MS, easing = LyricEasing),
                                     label = "lockLyricAlpha",
                                 )
 
                                 val targetScale = when {
-                                    isUnsynced -> 1f
-                                    absDelta == 0 -> 1.02f
-                                    absDelta == 1 -> 0.98f
-                                    absDelta == 2 -> 0.96f
-                                    else -> 0.94f
+                                    isUnsynced -> 1.0f
+                                    isCurrent -> 1.0f
+                                    distance == 1 -> 0.95f
+                                    else -> 0.92f
                                 }
                                 val animatedScale by animateFloatAsState(
                                     targetValue = targetScale,
-                                    animationSpec = tween(520, easing = SmoothLyricEasing),
+                                    animationSpec = tween(durationMillis = LYRIC_SETTLE_MS, easing = LyricEasing),
                                     label = "lockLyricScale",
                                 )
 
-                                val targetBlur = when {
-                                    isUnsynced || absDelta == 0 -> 0.dp
-                                    absDelta == 1 -> 0.5.dp
-                                    absDelta == 2 -> 1.5.dp
-                                    absDelta == 3 -> 2.0.dp
-                                    else -> 2.5.dp
-                                }
+                                val targetBlur: Dp = if (!isUnsynced && enableBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                    when {
+                                        isCurrent -> 0.dp
+                                        distance == 1 -> 1.2.dp
+                                        distance == 2 -> 2.5.dp
+                                        else -> 4.5.dp
+                                    }
+                                } else 0.dp
                                 val animatedBlur by animateDpAsState(
                                     targetValue = targetBlur,
-                                    animationSpec = tween(520, easing = SmoothLyricEasing),
+                                    animationSpec = tween(durationMillis = LYRIC_SETTLE_MS, easing = LyricEasing),
                                     label = "lockLyricBlur",
                                 )
 
+                                val effectiveWords = remember(line.text, line.words, line.startMs) {
+                                    buildEffectiveKaraokeWords(line)
+                                }
+                                val useKaraokeCanvas = isCurrent && !isUnsynced && effectiveWords.isNotEmpty()
+                                val effectiveAlpha = if (useKaraokeCanvas) 1.0f else animatedAlpha
+
                                 // Show 3-dot indicator ONLY during genuine instrumental interludes (>= 4.5s gap);
-                                // guard with isCurrent && gapMs >= 4500L so non-active rows don't recompose on every 33ms tick.
+                                // guard with isCurrent && gapMs >= 4500L so non-active rows don't recompose on ticks.
                                 val nextStart = parsedLyrics.getOrNull(index + 1)?.startMs
                                 val lineEnd = line.words.lastOrNull()?.endMs ?: line.endMs
                                 val gapMs = if (nextStart != null) nextStart - lineEnd else 0L
@@ -647,38 +728,45 @@ private fun LockScreenLyricsContent(
 
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .graphicsLayer {
+                                            alpha = effectiveAlpha
+                                            scaleX = animatedScale
+                                            scaleY = animatedScale
+                                            transformOrigin = TransformOrigin.Center
+                                        }
+                                        .let { m ->
+                                            if (animatedBlur > 0.dp && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                                m.blur(animatedBlur)
+                                            } else m
+                                        },
                                 ) {
-                                    Text(
-                                        text = line.text,
-                                        color = Color.White,
-                                        fontSize = lyricFontSize,
-                                        lineHeight = lyricLineHeight,
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = (-0.5).sp,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 6.dp)
-                                            .graphicsLayer {
-                                                alpha = animatedAlpha
-                                                scaleX = animatedScale
-                                                scaleY = animatedScale
-                                            }
-                                            .let { m ->
-                                                val quantizedBlur = ((animatedBlur.value * 2f).toInt() / 2f).dp
-                                                if (quantizedBlur > 0.dp && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                                    m.blur(quantizedBlur)
-                                                } else {
-                                                    m
-                                                }
-                                            },
-                                    )
+                                    if (useKaraokeCanvas) {
+                                        KaraokeLine(
+                                            text = line.text,
+                                            words = effectiveWords,
+                                            textStyle = lyricTextStyle,
+                                            positionProvider = smoothPositionProvider,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 6.dp),
+                                        )
+                                    } else {
+                                        Text(
+                                            text = line.text,
+                                            color = Color.White,
+                                            style = lyricTextStyle,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 6.dp),
+                                        )
+                                    }
 
                                     AnimatedVisibility(
                                         visible = showInterludeDots,
-                                        enter = fadeIn(tween(340)) + expandVertically(tween(340, easing = SmoothLyricEasing)),
-                                        exit = fadeOut(tween(260)) + shrinkVertically(tween(260, easing = SmoothLyricEasing)),
+                                        enter = fadeIn(tween(340)) + expandVertically(tween(340, easing = LyricEasing)),
+                                        exit = fadeOut(tween(260)) + shrinkVertically(tween(260, easing = LyricEasing)),
                                     ) {
                                         Box(
                                             modifier = Modifier
@@ -971,23 +1059,24 @@ private fun LockScreenTransitionDots(progress: Float) {
 }
 
 private fun parseLockScreenLyrics(raw: String): List<SyncLine> {
-    val text = raw.trim()
-    // Same pipeline as the in-app lyrics view so every provider format (LRC, rich-sync, TTML-derived) works
-    val entries = runCatching { LyricsUtils.parseLyrics(text) }.getOrDefault(emptyList())
-    if (entries.isNotEmpty()) {
-        return entries
-            .mapIndexed { idx, entry ->
-                entry.toSyncLine(entries.getOrNull(idx + 1)?.time ?: (entry.time + 3500L))
-            }
-            .filter { it.text.isNotBlank() }
-    }
-    val synced = LrcParser.parse(text).filter { it.text.isNotBlank() }
-    if (synced.isNotEmpty()) return synced
-    return text.lineSequence()
-        .map { it.replace(Regex("""\[[^\]]*]|\{[^}]*}|<[^>]*>"""), "").trim() }
-        .filter { it.isNotEmpty() }
-        .map { SyncLine(startMs = -1L, endMs = -1L, text = it) }
-        .toList()
+    return runCatching {
+        val text = raw.trim()
+        val entries = runCatching { LyricsUtils.parseLyrics(text) }.getOrDefault(emptyList())
+        if (entries.isNotEmpty()) {
+            return@runCatching entries
+                .mapIndexed { idx, entry ->
+                    entry.toSyncLine(entries.getOrNull(idx + 1)?.time ?: (entry.time + 3500L))
+                }
+                .filter { it.text.isNotBlank() }
+        }
+        val synced = LrcParser.parse(text).filter { it.text.isNotBlank() }
+        if (synced.isNotEmpty()) return@runCatching synced
+        text.lineSequence()
+            .map { it.replace(Regex("""[\[{<][^\]}>]*[\]}>]"""), "").trim() }
+            .filter { it.isNotEmpty() }
+            .map { SyncLine(startMs = -1L, endMs = -1L, text = it) }
+            .toList()
+    }.getOrDefault(emptyList())
 }
 
 private fun formatTimeMs(ms: Long): String {

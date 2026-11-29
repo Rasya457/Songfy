@@ -38,8 +38,18 @@ object SongfyIconStyle {
     val PlayerGlyphSize = 28.dp
     val ActiveTint = Color.White
     val InactiveTint = Color.White.copy(alpha = 0.65f)
+    val ActiveLightTint = Color(0xFF111115)
+    val InactiveLightTint = Color(0xFF111115).copy(alpha = 0.55f)
     val PlayerGlyphTint = Color.White.copy(alpha = 0.92f)
     const val Stroke = 2.2f
+
+    @Composable
+    fun activeTint(): Color =
+        if (com.songfy.ui.isSongfyDarkTheme()) ActiveTint else ActiveLightTint
+
+    @Composable
+    fun inactiveTint(): Color =
+        if (com.songfy.ui.isSongfyDarkTheme()) InactiveTint else InactiveLightTint
 }
 
 enum class SongfyOutputKind { PHONE, BUDS, HEADPHONES, SPEAKER, CAR, HDMI, OTHER }
@@ -1071,7 +1081,7 @@ fun SongfyTabIcon(
     Icon(
         imageVector = icon,
         contentDescription = contentDescription,
-        tint = if (selected) SongfyIconStyle.ActiveTint else SongfyIconStyle.InactiveTint,
+        tint = if (selected) SongfyIconStyle.activeTint() else SongfyIconStyle.inactiveTint(),
         modifier = modifier.size(size),
     )
 }

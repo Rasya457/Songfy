@@ -79,6 +79,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.Stable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -107,8 +108,11 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -156,6 +160,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.metrolist.music.ui.theme.PlayerColorExtractor
 import com.metrolist.music.ui.component.rememberReducedMotion
+import com.songfy.ui.isSongfyDarkTheme
 
 /**
  * Stable wrapper for progress state - reads values only during draw phase
@@ -203,20 +208,26 @@ fun MiniPlayer(
 
     // Create stable progress state - doesn't cause recomposition on position changes
     val progressState = remember { ProgressState(positionState, durationState) }
+    val density = LocalDensity.current
+    val cappedDensity = remember(density) {
+        Density(density = density.density, fontScale = density.fontScale.coerceIn(0.85f, 1.15f))
+    }
 
-    if (useNewMiniPlayerDesign) {
-        NewMiniPlayer(
-            progressState = progressState,
-            modifier = modifier,
-            onClick = onClick,
-        )
-    } else {
-        Box(modifier = modifier.fillMaxWidth()) {
-            LegacyMiniPlayer(
+    CompositionLocalProvider(LocalDensity provides cappedDensity) {
+        if (useNewMiniPlayerDesign) {
+            NewMiniPlayer(
                 progressState = progressState,
-                modifier = Modifier.align(Alignment.Center),
+                modifier = modifier,
                 onClick = onClick,
             )
+        } else {
+            Box(modifier = modifier.fillMaxWidth()) {
+                LegacyMiniPlayer(
+                    progressState = progressState,
+                    modifier = Modifier.align(Alignment.Center),
+                    onClick = onClick,
+                )
+            }
         }
     }
 }
@@ -252,7 +263,7 @@ private fun NewMiniPlayer(
         )
     }
     val isSystemInDarkTheme = isSystemInDarkTheme()
-    val darkTheme by rememberEnumPreference(DarkModeKey, defaultValue = DarkMode.ON)
+    val darkTheme by rememberEnumPreference(DarkModeKey, defaultValue = DarkMode.AUTO)
     val useDarkTheme =
         remember(darkTheme, isSystemInDarkTheme) {
             if (darkTheme == DarkMode.AUTO) isSystemInDarkTheme else darkTheme == DarkMode.ON
@@ -737,6 +748,7 @@ private fun NewMiniPlayerSongInfo(
                 color = onSurfaceColor,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
+                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                 maxLines = 1,
                 overflow = TextOverflow.Clip,
                 modifier = Modifier.basicMarquee(iterations = 1, initialDelayMillis = 3000, velocity = 30.dp),
@@ -751,6 +763,7 @@ private fun NewMiniPlayerSongInfo(
                         text = metadata.artists.joinToArtistString(" ${stringResource(R.string.and)} ") { it.name },
                         color = onSurfaceColor.copy(alpha = 0.7f),
                         fontSize = 12.sp,
+                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                         maxLines = 1,
                         overflow = TextOverflow.Clip,
                         modifier = Modifier.basicMarquee(iterations = 1, initialDelayMillis = 3000, velocity = 30.dp),
@@ -763,6 +776,7 @@ private fun NewMiniPlayerSongInfo(
                     text = stringResource(R.string.error_playing),
                     color = errorColor,
                     fontSize = 10.sp,
+                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -844,7 +858,7 @@ private fun LegacyMiniPlayer(
                 .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Horizontal))
                 .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
                 .background(
-                    if (pureBlack && isSystemInDarkTheme()) {
+                    if (pureBlack && isSongfyDarkTheme()) {
                         Color.Black
                     } else {
                         MaterialTheme.colorScheme.surfaceContainer

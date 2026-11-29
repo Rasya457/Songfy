@@ -34,11 +34,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchColors
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,17 +56,50 @@ import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.metrolist.music.LocalPlayerAwareWindowInsets
 import com.metrolist.music.R
+import com.songfy.ui.isSongfyDarkTheme
 
-// ─── Theme Colors ────────────────────────────────────────────────────────────
-val SettingsBg = Color(0xFF000000)
-val SettingsCardDark = Color(0xFF1C1C1E)
-val SettingsDividerColor = Color(0xFF262629)
-val SettingsTextPrimary = Color(0xFFFFFFFF)
-val SettingsTextSecondary = Color(0xFF8E8E93)
-val SettingsChevronColor = Color(0xFF636366)
+// ─── Theme Colors (follows Songfy Light / Dark / Pure Black theme) ───────────
+val SettingsBg: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = MaterialTheme.colorScheme.background
+
+val SettingsCardDark: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = if (isSongfyDarkTheme()) Color(0xFF1C1C1E) else Color(0xFFF2F2F7)
+
+val SettingsDividerColor: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = if (isSongfyDarkTheme()) Color(0xFF262629) else Color(0xFFE5E5EA)
+
+val SettingsTextPrimary: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = if (isSongfyDarkTheme()) Color(0xFFFFFFFF) else Color(0xFF000000)
+
+val SettingsTextSecondary: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = if (isSongfyDarkTheme()) Color(0xFF8E8E93) else Color(0xFF6C6C70)
+
+val SettingsChevronColor: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = if (isSongfyDarkTheme()) Color(0xFF636366) else Color(0xFFAEAEB2)
+
 val SettingsSwitchActive = Color(0xFF34C759)
-val SettingsSwitchInactive = Color(0xFF39393D)
-val SettingsBadgeBg = Color(0xFF2C2C2E)
+
+val SettingsSwitchInactive: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = if (isSongfyDarkTheme()) Color(0xFF39393D) else Color(0xFFE9E9EA)
+
+val SettingsBadgeBg: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = if (isSongfyDarkTheme()) Color(0xFF2C2C2E) else Color(0xFFE5E5EA)
 
 // ─── iOS-style Switch Colors ─────────────────────────────────────────────────
 @Composable

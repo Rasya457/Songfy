@@ -541,11 +541,13 @@ internal fun GlassSelectionPill(
             shape = { shape },
             effects = {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    lens(
-                        refractionHeight = LENS_HEIGHT.toPx() * motion.glassPresence,
-                        refractionAmount = LENS_AMOUNT.toPx() * motion.material,
-                        chromaticAberration = true,
-                    )
+                    runCatching {
+                        lens(
+                            refractionHeight = LENS_HEIGHT.toPx() * motion.glassPresence,
+                            refractionAmount = LENS_AMOUNT.toPx() * motion.material,
+                            chromaticAberration = true,
+                        )
+                    }
                 }
             },
             highlight = {

@@ -485,19 +485,21 @@ class HomeViewModel @Inject constructor(
         communityPlaylists.value = emptyList()
         isLoading.value = false
 
-        // Phase 2: Heavy multi-request operations — run in background without blocking the UI.
-        viewModelScope.launch(Dispatchers.IO) { getDailyDiscover(hideVideoSongs) }
-
+        // Phase 2: Heavy multi-request operations — defer briefly so initial UI entry stays smooth.
         viewModelScope.launch(Dispatchers.IO) {
-            YouTube.explore().onSuccess { page ->
-                explorePage.value = page.copy(
-                    newReleaseAlbums = page.newReleaseAlbums.filterOutNulls().filterExplicit(hideExplicit),
-                    moodAndGenres = page.moodAndGenres.filterOutNulls()
-                )
-            }.onFailure { reportException(it) }
-        }
+            delay(500)
+            launch { getDailyDiscover(hideVideoSongs) }
 
-        viewModelScope.launch(Dispatchers.IO) {
+            launch {
+                YouTube.explore().onSuccess { page ->
+                    explorePage.value = page.copy(
+                        newReleaseAlbums = page.newReleaseAlbums.filterOutNulls().filterExplicit(hideExplicit),
+                        moodAndGenres = page.moodAndGenres.filterOutNulls()
+                    )
+                }.onFailure { reportException(it) }
+            }
+
+            launch {
             val artistRecommendations = database.mostPlayedArtists(fromTimeStamp, limit = 15).first()
                 .filter { it.artist.isYouTubeArtist }
                 .shuffled().take(4)
@@ -565,6 +567,7 @@ class HomeViewModel @Inject constructor(
             similarRecommendations.value = (artistRecommendations + songRecommendations + albumRecommendations).shuffled()
             allYtItems.value = similarRecommendations.value?.flatMap { it.items }.orEmpty() +
                     homePage.value?.sections?.flatMap { it.items }.orEmpty()
+            }
         }
     }
 

@@ -49,6 +49,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -66,6 +67,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -94,9 +96,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -117,6 +122,7 @@ import com.metrolist.music.ui.screens.Screens
 import com.metrolist.music.utils.rememberEnumPreference
 import com.metrolist.music.utils.rememberPreference
 import com.songfy.ui.FLING_PROJECTION
+import com.songfy.ui.LocalSongfyBackdrop
 import com.songfy.ui.PillShape
 import com.songfy.ui.SPRING_STIFFNESS
 import com.songfy.ui.SQUASH
@@ -127,6 +133,7 @@ import com.songfy.ui.icons.SongfyTabIcon
 import com.songfy.ui.icons.toSongfyIcon
 import com.songfy.ui.backdrop.backdrops.layerBackdrop
 import com.songfy.ui.backdrop.backdrops.rememberLayerBackdrop
+import com.songfy.ui.isSongfyDarkTheme
 import com.songfy.ui.songfyLiquidGlass
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -265,16 +272,16 @@ fun LiquidGlassBottomBar(
         label = "liquidMinimize",
     )
 
-    // Synchronize selected tab index with currentRoute
-    LaunchedEffect(currentRoute, navigationItems) {
-        val idx = navigationItems.indexOfFirst { screen ->
+    // Synchronize selected tab index with currentRoute — synchronous, no LaunchedEffect delay
+    val routeTabIndex = remember(currentRoute, navigationItems) {
+        navigationItems.indexOfFirst { screen ->
             currentRoute == screen.route ||
                     (currentRoute != null && currentRoute.startsWith("${screen.route}/")) ||
                     (screen.route == "search_input" && currentRoute?.startsWith("search/") == true)
         }
-        if (idx >= 0 && idx != state.selectedTab) {
-            state.selectedTab = idx
-        }
+    }
+    if (routeTabIndex >= 0 && routeTabIndex != state.selectedTab) {
+        state.selectedTab = routeTabIndex
     }
 
     val isPlayingState = playerConnection?.isPlaying?.collectAsState()
@@ -305,7 +312,12 @@ fun LiquidGlassBottomBar(
     val cropAlbumArt by rememberPreference(CropAlbumArtKey, defaultValue = false)
     val swipeThumbnail by rememberPreference(SwipeThumbnailKey, defaultValue = true)
     val layoutDirection = LocalLayoutDirection.current
+    // Cap fontScale inside fixed-height pills so large system Font/Display sizes never clip text
+    val cappedDensity = remember(density) {
+        Density(density = density.density, fontScale = density.fontScale.coerceIn(0.85f, 1.15f))
+    }
 
+    CompositionLocalProvider(LocalDensity provides cappedDensity) {
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
@@ -354,9 +366,17 @@ fun LiquidGlassBottomBar(
             }
         }
 
-        val dark = isSystemInDarkTheme()
-        val pillFill = remember(dark) {
-            if (dark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)
+        val dark = isSongfyDarkTheme()
+        val glassEnabled = com.songfy.ui.LocalSongfyLiquidGlassEnabled.current
+        val pillFill = remember(dark, glassEnabled) {
+            when {
+                // Glass on: white tint on dark, dark tint on light — the glass adds the visual depth
+                glassEnabled && dark -> Color.White.copy(alpha = 0.12f)
+                glassEnabled -> Color.Black.copy(alpha = 0.08f)
+                // Glass off: use onSurface tint so the pill reads clearly without glass depth
+                dark -> Color.White.copy(alpha = 0.18f)
+                else -> Color.Black.copy(alpha = 0.12f)
+            }
         }
 
         val containerHeight = when {
@@ -459,6 +479,7 @@ fun LiquidGlassBottomBar(
                         }
                     }
 
+                CompositionLocalProvider(LocalSongfyBackdrop provides barGlass) {
                 Box(modifier = miniPillModifier) {
                     if (effectiveMiniStyle == MiniPlayerBackgroundStyle.BLUR && mediaMetadata.thumbnailUrl != null) {
                         AsyncImage(
@@ -475,6 +496,20 @@ fun LiquidGlassBottomBar(
                                 .background(Color.Black.copy(alpha = 0.45f)),
                         )
                     }
+                    // When glass is active on DEFAULT style, add a mid-opacity surface lift so the
+                    // frosted glass reads as a surface rather than a window into a black background.
+                    if (effectiveMiniStyle == MiniPlayerBackgroundStyle.DEFAULT && glassEnabled) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    if (dark) Color(0xFF232329).copy(alpha = 0.25f)
+                                    else Color(0xFFF8F8FC).copy(alpha = 0.35f)
+                                ),
+                        )
+                    }
+                    val useLightForeground =
+                        effectiveMiniStyle != MiniPlayerBackgroundStyle.DEFAULT || dark
                     MiniPlayerContent(
                         title = mediaMetadata.title,
                         artist = mediaMetadata.artists.joinToString { it.name },
@@ -484,12 +519,9 @@ fun LiquidGlassBottomBar(
                         density = d,
                         enabled = isBarInteractive,
                         cropAlbumArt = cropAlbumArt,
+                        lightForeground = useLightForeground,
                         onPlayPause = {
-                            if (isPlaying) {
-                                playerConnection.player.pause()
-                            } else {
-                                playerConnection.player.play()
-                            }
+                            playerConnection.togglePlayPause()
                         },
                         onNext = {
                             playerConnection.player.seekToNext()
@@ -498,6 +530,7 @@ fun LiquidGlassBottomBar(
                             onPlayerClick()
                         },
                     )
+                }
                 }
             }
 
@@ -583,8 +616,13 @@ fun LiquidGlassBottomBar(
                     )
                 }
 
-                // Tab items recorded into tabRowBackdrop so the lifted GlassSelectionPill can refract them
-                Box(modifier = Modifier.fillMaxSize().layerBackdrop(tabRowBackdrop)) {
+                // Tab items recorded into tabRowBackdrop only when Liquid Glass is active
+                val glassActive = com.songfy.ui.LocalSongfyLiquidGlassEnabled.current
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(if (glassActive) Modifier.layerBackdrop(tabRowBackdrop) else Modifier),
+                ) {
                 navigationItems.forEachIndexed { i, screen ->
                     val selected = state.selectedTab == i
                     val isSearch = screen == Screens.Search
@@ -692,6 +730,7 @@ fun LiquidGlassBottomBar(
         }
         }
     }
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -707,7 +746,7 @@ private fun NavItem(
     density: Float,
     modifier: Modifier,
 ) {
-    val color = if (selected) SongfyIconStyle.ActiveTint else SongfyIconStyle.InactiveTint
+    val color = if (selected) SongfyIconStyle.activeTint() else SongfyIconStyle.inactiveTint()
 
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Column(
@@ -729,6 +768,7 @@ private fun NavItem(
                 color = color,
                 fontSize = 10.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.graphicsLayer {
@@ -739,9 +779,9 @@ private fun NavItem(
     }
 }
 
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─────────────────────────────────────────────────────────────────────────────
 // Mini Player Content
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─────────────────────────────────────────────────────────────────────────────
 
 @Composable
 internal fun MiniPlayerContent(
@@ -753,130 +793,147 @@ internal fun MiniPlayerContent(
     density: Float,
     enabled: Boolean = true,
     cropAlbumArt: Boolean = false,
+    lightForeground: Boolean = true,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     onClick: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxSize()
-            .tap(enabled = enabled, onClick = onClick)
-            .padding(start = 8.dp, end = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // Album art thumbnail
-        Box(
+    val primaryTint = if (lightForeground) Color.White else Color(0xFF111115)
+    val secondaryTint = primaryTint.copy(alpha = if (lightForeground) 0.85f else 0.68f)
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isCompact = maxWidth < 220.dp
+        val isUltraCompact = maxWidth < 165.dp
+        val artSize = if (isCompact) 36.dp else 40.dp
+        val btnSize = if (isCompact) 36.dp else 42.dp
+        val iconSize = if (isCompact) 22.dp else 26.dp
+
+        Row(
             modifier = Modifier
-                .size(40.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .fillMaxSize()
+                .tap(enabled = enabled, onClick = onClick)
+                .padding(start = if (isCompact) 6.dp else 8.dp, end = if (isCompact) 4.dp else 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (thumbnailUrl != null) {
-                AsyncImage(
-                    model = thumbnailUrl,
-                    contentDescription = null,
-                    contentScale = if (cropAlbumArt) ContentScale.Crop else ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
+            if (!isUltraCompact) {
+                // Album art thumbnail
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.width(10.dp))
-
-        // Title and artist
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Text(
-                text = title,
-                color = Color.White,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Clip,
-                modifier = Modifier
-                    .basicMarquee(
-                        iterations = Int.MAX_VALUE,
-                        initialDelayMillis = 1200,
-                        spacing = MarqueeSpacing(32.dp),
-                        velocity = 36.dp,
-                    ),
-            )
-            Text(
-                text = artist,
-                color = Color.White.copy(alpha = 0.85f),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Normal,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-
-        // Play / Pause button
-        Box(
-            modifier = Modifier
-                .size(42.dp)
-                .tap(enabled = enabled, onClick = onPlayPause),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = if (isPlaying) SongfyIcons.Pause else SongfyIcons.Play,
-                contentDescription = if (isPlaying) "Pause" else "Play",
-                tint = Color.White,
-                modifier = Modifier.size(26.dp),
-            )
-        }
-
-        // Next button (shrinks width + fades when minimized so Play button glides to the right)
-        Box(
-            modifier = Modifier
-                .layout { measurable, constraints ->
-                    val p = progress.value
-                    val factor = (1f - p * 1.35f).coerceIn(0f, 1f)
-                    val targetWidth = (42.dp.toPx() * factor).roundToInt()
-                    val placeable = measurable.measure(
-                        constraints.copy(
-                            minWidth = 0,
-                            maxWidth = 42.dp.roundToPx(),
+                        .size(artSize)
+                        .clip(RoundedCornerShape(10.dp)),
+                ) {
+                    if (thumbnailUrl != null) {
+                        AsyncImage(
+                            model = thumbnailUrl,
+                            contentDescription = null,
+                            contentScale = if (cropAlbumArt) ContentScale.Crop else ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize(),
                         )
-                    )
-                    layout(targetWidth, placeable.height) {
-                        placeable.place(0, 0)
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                        )
                     }
                 }
-                .graphicsLayer {
-                    val p = progress.value
-                    alpha = (1f - p * 1.8f).coerceIn(0f, 1f)
-                    val s = (1f - p * 1.4f).coerceIn(0f, 1f)
-                    scaleX = s
-                    scaleY = s
-                },
-            contentAlignment = Alignment.Center,
-        ) {
+
+                Spacer(modifier = Modifier.width(if (isCompact) 8.dp else 10.dp))
+            }
+
+            // Title and artist
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    text = title,
+                    color = primaryTint,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Clip,
+                    modifier = Modifier
+                        .basicMarquee(
+                            iterations = Int.MAX_VALUE,
+                            initialDelayMillis = 1200,
+                            spacing = MarqueeSpacing(32.dp),
+                            velocity = 36.dp,
+                        ),
+                )
+                Text(
+                    text = artist,
+                    color = secondaryTint,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Normal,
+                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            // Play / Pause button
             Box(
                 modifier = Modifier
-                    .size(42.dp)
-                    .tap(
-                        enabled = enabled,
-                        onClick = {
-                            if (progress.value < 0.3f) onNext()
-                        },
-                    ),
+                    .size(btnSize)
+                    .tap(enabled = enabled, onClick = onPlayPause),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = SongfyIcons.Forward,
-                    contentDescription = "Next",
-                    tint = Color.White,
-                    modifier = Modifier.size(26.dp),
+                    imageVector = if (isPlaying) SongfyIcons.Pause else SongfyIcons.Play,
+                    contentDescription = if (isPlaying) "Pause" else "Play",
+                    tint = primaryTint,
+                    modifier = Modifier.size(iconSize),
                 )
+            }
+
+            // Next button (shrinks width + fades when minimized so Play button glides to the right)
+            Box(
+                modifier = Modifier
+                    .clipToBounds()
+                    .layout { measurable, constraints ->
+                        val p = progress.value
+                        val factor = (1f - p * 1.35f).coerceIn(0f, 1f)
+                        val maxBtnPx = btnSize.roundToPx()
+                        val targetWidth = (maxBtnPx * factor).roundToInt()
+                        val placeable = measurable.measure(
+                            constraints.copy(
+                                minWidth = 0,
+                                maxWidth = maxBtnPx,
+                            )
+                        )
+                        layout(targetWidth, placeable.height) {
+                            placeable.place(0, 0)
+                        }
+                    }
+                    .graphicsLayer {
+                        val p = progress.value
+                        alpha = (1f - p * 1.8f).coerceIn(0f, 1f)
+                        val s = (1f - p * 1.4f).coerceIn(0f, 1f)
+                        scaleX = s
+                        scaleY = s
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(btnSize)
+                        .tap(
+                            enabled = enabled,
+                            onClick = {
+                                if (progress.value < 0.3f) onNext()
+                            },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = SongfyIcons.Forward,
+                        contentDescription = "Next",
+                        tint = primaryTint,
+                        modifier = Modifier.size(iconSize),
+                    )
+                }
             }
         }
     }

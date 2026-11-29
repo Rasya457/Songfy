@@ -625,8 +625,16 @@ fun rememberBottomSheetState(
     var previousAnchor by rememberSaveable {
         mutableIntStateOf(initialAnchor)
     }
+    val anchorTargetValue = when (previousAnchor) {
+        expandedAnchor -> expandedBound
+        collapsedAnchor -> collapsedBound
+        dismissedAnchor -> dismissedBound
+        else -> error("Unknown BottomSheet anchor")
+    }
     val animatable = remember {
-        Animatable(0.dp, Dp.VectorConverter)
+        Animatable(anchorTargetValue, Dp.VectorConverter).apply {
+            updateBounds(dismissedBound.coerceAtMost(expandedBound), expandedBound)
+        }
     }
     // Holder lantai drag: hidup di luar remember() ber-key di bawah, supaya
     // tidak ikut ter-reset kalau bounds berubah (rotasi / nav bar muncul).
@@ -641,8 +649,17 @@ fun rememberBottomSheetState(
         }
 
         animatable.updateBounds(dismissedBound.coerceAtMost(expandedBound), expandedBound)
-        coroutineScope.launch {
-            animatable.animateTo(initialValue, NavigationBarAnimationSpec)
+        if (previousAnchor == expandedAnchor || previousAnchor == dismissedAnchor) {
+            // Snap immediately on bound changes (e.g. screen rotation) so Home never flashes behind the player
+            coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                if (dragFloorHolder.floor.value == null) {
+                    animatable.snapTo(initialValue)
+                }
+            }
+        } else {
+            coroutineScope.launch {
+                animatable.animateTo(initialValue, NavigationBarAnimationSpec)
+            }
         }
 
         BottomSheetState(

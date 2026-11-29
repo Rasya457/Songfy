@@ -117,7 +117,7 @@ val PaletteColors = listOf(
 fun ThemeScreen(
     navController: NavController,
 ) {
-    val (darkMode, onDarkModeChange) = rememberEnumPreference(DarkModeKey, DarkMode.ON)
+    val (darkMode, onDarkModeChange) = rememberEnumPreference(DarkModeKey, DarkMode.AUTO)
     val (pureBlack, onPureBlackChangeRaw) = rememberPreference(PureBlackKey, defaultValue = true)
     val (_, onPureBlackMiniPlayerChange) = rememberPreference(
         PureBlackMiniPlayerKey,
@@ -174,7 +174,7 @@ fun ThemeScreen(
             Text(
                 text = stringResource(R.string.theme_colors),
                 fontWeight = FontWeight.Bold,
-                color = Color.White,
+                color = com.metrolist.music.ui.component.SettingsTextPrimary,
             )
         },
         navigationIcon = {
@@ -183,7 +183,7 @@ fun ThemeScreen(
                     .padding(start = 12.dp)
                     .size(36.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFF1C1C1E))
+                    .background(com.metrolist.music.ui.component.SettingsCardDark)
                     .clickable(
                         interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                         indication = null,
@@ -194,7 +194,7 @@ fun ThemeScreen(
                 Icon(
                     painter = painterResource(R.drawable.arrow_back),
                     contentDescription = stringResource(R.string.cd_back),
-                    tint = Color.White,
+                    tint = com.metrolist.music.ui.component.SettingsTextPrimary,
                     modifier = Modifier.size(18.dp),
                 )
             }

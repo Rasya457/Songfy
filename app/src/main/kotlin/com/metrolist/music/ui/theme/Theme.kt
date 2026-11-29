@@ -60,12 +60,12 @@ fun MetrolistTheme(
         )
     }
 
-    // Apply pureBlack modification if needed, similar to original logic
+    // Apply pureBlack in dark mode, or crisp pure-white canvas in light mode
     val colorScheme = remember(baseColorScheme, pureBlack, darkTheme) {
-        if (darkTheme && pureBlack) {
-            baseColorScheme.pureBlack(true)
-        } else {
-            baseColorScheme
+        when {
+            darkTheme && pureBlack -> baseColorScheme.pureBlack(true)
+            !darkTheme -> baseColorScheme.pureWhite()
+            else -> baseColorScheme
         }
     }
 
@@ -105,6 +105,16 @@ fun ColorScheme.pureBlack(apply: Boolean) =
         surfaceContainer = Color(0xFF101014),
         surfaceContainerHigh = Color(0xFF18181D),
     ) else this
+
+fun ColorScheme.pureWhite() = copy(
+    surface = Color.White,
+    background = Color.White,
+    surfaceContainerLowest = Color.White,
+    surfaceContainerLow = Color(0xFFF6F6F9),
+    surfaceContainer = Color(0xFFF2F2F7),
+    surfaceContainerHigh = Color(0xFFEAEAF0),
+    surfaceContainerHighest = Color(0xFFE2E2EA),
+)
 
 val ColorSaver = object : Saver<Color, Int> {
     override fun restore(value: Int): Color = Color(value)

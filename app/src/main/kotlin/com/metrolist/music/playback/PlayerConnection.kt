@@ -126,7 +126,7 @@ class PlayerConnection(
         playWhenReady = MutableStateFlow(initialState.second)
         isPlaying =
             combine(playbackState, playWhenReady) { state, ready ->
-                ready && state != STATE_ENDED
+                ready && state != STATE_ENDED && state != Player.STATE_IDLE
             }.stateIn(
                 scope,
                 SharingStarted.Lazily,
@@ -355,6 +355,9 @@ class PlayerConnection(
                     castHandler.play()
                 }
             } else {
+                if (player.playbackState == Player.STATE_IDLE) {
+                    service.clearFailedRetryForCurrentSong()
+                }
                 player.togglePlayPause()
             }
         } catch (e: Exception) {
@@ -371,8 +374,15 @@ class PlayerConnection(
             if (castHandler?.isCasting?.value == true) {
                 castHandler.play()
             } else {
-                if (player.playbackState == Player.STATE_IDLE) {
-                    player.prepare()
+                when (player.playbackState) {
+                    Player.STATE_IDLE -> {
+                        service.clearFailedRetryForCurrentSong()
+                        player.prepare()
+                    }
+                    Player.STATE_ENDED -> {
+                        player.seekTo(0, 0)
+                        player.prepare()
+                    }
                 }
                 player.playWhenReady = true
             }

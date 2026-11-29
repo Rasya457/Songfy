@@ -14,7 +14,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.Build
-import android.os.Bundle
+import android.os.Bundle        
 import android.os.IBinder
 import android.view.View
 import android.view.WindowManager
@@ -192,6 +192,7 @@ import com.metrolist.music.ui.component.rememberReducedMotion
 import com.metrolist.music.ui.component.shimmer.ShimmerTheme
 import com.metrolist.music.ui.menu.YouTubeSongMenu
 import com.metrolist.music.ui.player.BottomSheetPlayer
+import com.metrolist.music.ui.player.NowPlayingMode
 import com.metrolist.music.ui.screens.Screens
 import com.metrolist.music.ui.screens.navigationBuilder
 import com.metrolist.music.ui.screens.settings.DarkMode
@@ -310,26 +311,7 @@ class MainActivity : FragmentActivity() {
             }
         }
 
-        // Post service start & bind until after the first UI frame renders so MusicService.onCreate()
-        // does not block initial Compose measurement and layout on the main thread.
-        window.decorView.post {
-            if (isFinishing || isDestroyed) return@post
-            if (!MusicService.isRunning) {
-                val serviceIntent = Intent(this, MusicService::class.java)
-                try {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        ContextCompat.startForegroundService(this, serviceIntent)
-                    } else {
-                        startService(serviceIntent)
-                    }
-                } catch (e: ForegroundServiceStartNotAllowedException) {
-                    Timber.w(e, "Cannot start foreground service from background")
-                } catch (e: IllegalStateException) {
-                    Timber.w(e, "Failed to start foreground service")
-                }
-            }
-
-            // Bind to service - if already bound, this is a no-op but ensures we stay connected
+        if (MusicService.isRunning) {
             if (!isServiceBound) {
                 bindService(
                     Intent(this, MusicService::class.java),
@@ -337,6 +319,36 @@ class MainActivity : FragmentActivity() {
                     BIND_AUTO_CREATE,
                 )
                 isServiceBound = true
+            }
+        } else {
+            // Post cold service start & bind until after the first UI frame renders so MusicService.onCreate()
+            // does not block initial Compose measurement and layout on the main thread.
+            window.decorView.post {
+                if (isFinishing || isDestroyed) return@post
+                if (!MusicService.isRunning) {
+                    val serviceIntent = Intent(this, MusicService::class.java)
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            ContextCompat.startForegroundService(this, serviceIntent)
+                        } else {
+                            startService(serviceIntent)
+                        }
+                    } catch (e: ForegroundServiceStartNotAllowedException) {
+                        Timber.w(e, "Cannot start foreground service from background")
+                    } catch (e: IllegalStateException) {
+                        Timber.w(e, "Failed to start foreground service")
+                    }
+                }
+
+                // Bind to service - if already bound, this is a no-op but ensures we stay connected
+                if (!isServiceBound) {
+                    bindService(
+                        Intent(this, MusicService::class.java),
+                        serviceConnection,
+                        BIND_AUTO_CREATE,
+                    )
+                    isServiceBound = true
+                }
             }
         }
     }
@@ -507,7 +519,7 @@ class MainActivity : FragmentActivity() {
             }
         }
 
-        val darkTheme by rememberEnumPreference(DarkModeKey, defaultValue = DarkMode.ON)
+        val darkTheme by rememberEnumPreference(DarkModeKey, defaultValue = DarkMode.AUTO)
         val isSystemInDarkTheme = isSystemInDarkTheme()
         val useDarkTheme =
             remember(darkTheme, isSystemInDarkTheme) {
@@ -768,6 +780,11 @@ class MainActivity : FragmentActivity() {
                         expandedBound = maxHeight,
                     )
 
+                // Keep Now Playing sub-page (PLAYER / LYRICS / QUEUE) shared across portrait <-> landscape branches
+                var nowPlayingMode by rememberSaveable(key = "songfy_now_playing_mode") {
+                    mutableStateOf(NowPlayingMode.PLAYER)
+                }
+
                 val playerReadyState =
                     playerConnection?.service?.isPlayerReady?.collectAsStateWithLifecycle()
                         ?: remember { mutableStateOf(false) }
@@ -941,8 +958,10 @@ class MainActivity : FragmentActivity() {
                         !(pauseListenHistory && eventCount == 0)
                     }
 
-                val baseBg = if (pureBlack) Color.Black else MaterialTheme.colorScheme.surfaceContainer
+                val baseBg = if (pureBlack) Color.Black else MaterialTheme.colorScheme.background
                 val (liquidGlassEnabled) = rememberPreference(com.metrolist.music.constants.LiquidGlassEnabledKey, defaultValue = true)
+                val isLowTierDevice = com.songfy.ui.rememberIsLowTierDevice()
+                val effectiveLiquidGlass = liquidGlassEnabled && !isLowTierDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
                 val appBackdrop = rememberLayerBackdrop {
                     drawRect(baseBg)
                     drawContent()
@@ -956,8 +975,8 @@ class MainActivity : FragmentActivity() {
                     LocalPlayerConnection provides playerConnection,
                     LocalPlayerAwareWindowInsets provides playerAwareWindowInsets,
                     LocalLiquidNavState provides liquidNavState,
-                    LocalSongfyBackdrop provides if (liquidGlassEnabled) appBackdrop else null,
-                    com.songfy.ui.LocalSongfyLiquidGlassEnabled provides liquidGlassEnabled,
+                    LocalSongfyBackdrop provides if (effectiveLiquidGlass) appBackdrop else null,
+                    com.songfy.ui.LocalSongfyLiquidGlassEnabled provides effectiveLiquidGlass,
                     LocalDownloadUtil provides downloadUtil,
                     LocalShimmerTheme provides ShimmerTheme,
                     LocalSyncUtils provides syncUtils,
@@ -1130,9 +1149,14 @@ class MainActivity : FragmentActivity() {
                                             pureBlack = pureBlack,
                                             hideCollapsedContent = true,
                                             shouldShowNavigationBar = shouldShowNavigationBar,
+                                            nowPlayingMode = nowPlayingMode,
+                                            onNowPlayingModeChange = { nowPlayingMode = it },
                                         )
                                     }
 
+                                    CompositionLocalProvider(
+                                        LocalSongfyBackdrop provides if (effectiveLiquidGlass) appBackdrop else null,
+                                    ) {
                                     LiquidGlassBottomBar(
                                         state = liquidNavState,
                                         navigationItems = navigationItems,
@@ -1152,6 +1176,7 @@ class MainActivity : FragmentActivity() {
                                                 .align(Alignment.BottomCenter)
                                                 .padding(bottom = bottomInsetDp + 8.dp),
                                     )
+                                    }
                                 }
                             } else {
                                 if (currentRoute != "wrapped") {
@@ -1160,6 +1185,8 @@ class MainActivity : FragmentActivity() {
                                             state = playerBottomSheetState,
                                             navController = navController,
                                             pureBlack = pureBlack,
+                                            nowPlayingMode = nowPlayingMode,
+                                            onNowPlayingModeChange = { nowPlayingMode = it },
                                         )
                                     }
                                 }
@@ -1187,7 +1214,7 @@ class MainActivity : FragmentActivity() {
                         Row(
                             Modifier
                                 .fillMaxSize()
-                                .then(if (liquidGlassEnabled) Modifier.layerBackdrop(appBackdrop) else Modifier),
+                                .then(if (effectiveLiquidGlass) Modifier.layerBackdrop(appBackdrop) else Modifier),
                         ) {
                             // Prevent children inside appBackdrop from recursively calling drawBackdrop(appBackdrop)
                             CompositionLocalProvider(LocalSongfyBackdrop provides null) {
@@ -1260,8 +1287,8 @@ class MainActivity : FragmentActivity() {
                                         } else if (targetRouteIndex == -1) {
                                             slideInHorizontally(iosPushSpring) { it }
                                         } else {
-                                            // Fade-through with a short pause: old tab clears first, new tab arrives after
-                                            fadeIn(tween(340, delayMillis = 160, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                                            // Fade-through: snappy overlap so old fades while new fades in together
+                                            fadeIn(tween(220, delayMillis = 40, easing = androidx.compose.animation.core.FastOutSlowInEasing))
                                         }
                                     },
                                     exitTransition = {
@@ -1272,7 +1299,7 @@ class MainActivity : FragmentActivity() {
                                             slideOutHorizontally(iosPushSpring) { -(it * 0.3f).toInt() } +
                                                 fadeOut(tween(450), targetAlpha = parallaxDimAlpha)
                                         } else {
-                                            fadeOut(tween(160, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                                            fadeOut(tween(120, easing = androidx.compose.animation.core.FastOutSlowInEasing))
                                         }
                                     },
                                     popEnterTransition = {
@@ -1283,7 +1310,7 @@ class MainActivity : FragmentActivity() {
                                             slideInHorizontally(iosPushSpring) { -(it * 0.3f).toInt() } +
                                                 fadeIn(tween(450), initialAlpha = parallaxDimAlpha)
                                         } else {
-                                            fadeIn(tween(340, delayMillis = 160, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                                            fadeIn(tween(220, delayMillis = 40, easing = androidx.compose.animation.core.FastOutSlowInEasing))
                                         }
                                     },
                                     popExitTransition = {
@@ -1293,7 +1320,7 @@ class MainActivity : FragmentActivity() {
                                         } else if (currentRouteIndex == -1) {
                                             slideOutHorizontally(iosPushSpring) { it }
                                         } else {
-                                            fadeOut(tween(160, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                                            fadeOut(tween(120, easing = androidx.compose.animation.core.FastOutSlowInEasing))
                                         }
                                     },
                                     // Scaffold already contains nestedScroll for liquidNavState, avoid duplicate dispatch

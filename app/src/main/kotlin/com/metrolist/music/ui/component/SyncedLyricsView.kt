@@ -16,17 +16,13 @@ package com.metrolist.music.ui.component
 
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -38,8 +34,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -48,7 +42,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -60,11 +53,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -73,7 +67,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.foundation.border
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import com.songfy.ui.songfyLiquidGlass
@@ -95,17 +88,19 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.metrolist.music.R
@@ -118,44 +113,15 @@ import kotlinx.coroutines.isActive
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-// Lead time in ms before line start so highlight stays perfectly in sync with perceived vocal
-private const val LINE_SWITCH_LEAD_MS = 140L
-
-/**
- * One easing curve drives every handover (scroll, dim, blur, scale) so a line change reads as a
- * single fluid movement. Long, soft settle (iOS-style deceleration) rather than a quick snap.
- */
-private val LyricEasing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
-private const val LYRIC_SETTLE_MS = 750
-private const val SCROLL_LEAD_MIN_MS = 650L
-private const val SCROLL_LEAD_MAX_MS = 950L
-
-/** Rows below the focused line trail it slightly, so spacing opens then closes like a wave. */
-private const val STAGGER_STEPS = 4
-private const val STAGGER_FRACTION = 0.09f
-
-private class LyricScrollRun(val id: Int, val delta: Float, val durationMs: Int) {
-    val spanMs: Float get() = durationMs * (1f + STAGGER_FRACTION * STAGGER_STEPS)
-}
-
-/** Scroll duration = the silence between the previous line ending and this line starting. */
-private fun scrollLead(lines: List<SyncLine>, activeIndex: Int): Int {
-    val current = lines.getOrNull(activeIndex) ?: return SCROLL_LEAD_MIN_MS.toInt()
-    val previous = lines.getOrNull(activeIndex - 1) ?: return SCROLL_LEAD_MIN_MS.toInt()
-    return (current.startMs - previous.endMs)
-        .coerceIn(SCROLL_LEAD_MIN_MS, SCROLL_LEAD_MAX_MS)
-        .toInt()
-}
-
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SyncedLyricsView(
     lines: List<SyncLine>,
     positionProvider: () -> Long,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    isPlaying: Boolean = true,
     isLoading: Boolean = false,
-    enableBlur: Boolean = true,
+    enableBlur: Boolean = !com.songfy.ui.rememberIsLowTierDevice(),
     // Translation params (all optional for backward compat)
     translations: List<String>? = null,
     showTranslation: Boolean = false,
@@ -196,24 +162,37 @@ fun SyncedLyricsView(
     val lyricsTextSize by rememberPreference(LyricsTextSizeKey, defaultValue = 24f)
     val lyricsLineSpacing by rememberPreference(LyricsLineSpacingKey, defaultValue = 1.2f)
 
-    // Frame-clock ticker for continuous 60/120 FPS draw phase updates without recomposition
-    var animTick by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(Unit) {
-        while (isActive) {
-            withFrameNanos { animTick = it }
-        }
-    }
+    val currentIsPlaying = rememberUpdatedState(isPlaying)
+    val currentPositionProvider = rememberUpdatedState(positionProvider)
 
-    // Binary search for active line: triggers recomposition ONLY on line change
+    // VSYNC clock + sub-frame position interpolator (matches horizontal ExperimentalLyrics smoothness):
+    // advances smoothly every 60/120Hz frame instead of snapping on coarse Media3 position ticks,
+    // and is read ONLY in Canvas draw phase so scrolling/playback triggers zero recomposition.
+    var smoothPosMs by remember(lines) { mutableLongStateOf(positionProvider()) }
     var activeIndex by remember(lines) { mutableIntStateOf(-1) }
     LaunchedEffect(lines) {
+        var lastRawPos = currentPositionProvider.value()
+        var lastWallMs = System.currentTimeMillis()
         while (isActive) {
-            val pos = positionProvider() + LINE_SWITCH_LEAD_MS
-            val idx = findActiveLineIndex(lines, pos)
-            if (idx != activeIndex) activeIndex = idx
-            delay(20)
+            withFrameNanos {
+                val raw = currentPositionProvider.value()
+                val now = System.currentTimeMillis()
+                if (raw != lastRawPos) {
+                    lastRawPos = raw
+                    lastWallMs = now
+                }
+                val interpolated = if (currentIsPlaying.value) {
+                    lastRawPos + (now - lastWallMs).coerceIn(0L, 450L)
+                } else {
+                    lastRawPos
+                }
+                smoothPosMs = interpolated
+                val idx = findActiveLyricIndex(lines, interpolated + LYRIC_SWITCH_LEAD_MS)
+                if (idx != activeIndex) activeIndex = idx
+            }
         }
     }
+    val smoothPositionProvider: () -> Long = remember(lines) { { smoothPosMs } }
 
     val listState = rememberLazyListState()
     val lyricItemInteraction = remember { MutableInteractionSource() }
@@ -222,19 +201,6 @@ fun SyncedLyricsView(
     var isAutoFollowing by remember(lines) { mutableStateOf(true) }
     var isProgrammaticScroll by remember { mutableStateOf(false) }
     var userTouching by remember { mutableStateOf(false) }
-
-    // Published scroll journey, read per-row so nearby rows can trail it (stagger) without one
-    // animation object per row.
-    var lyricRun by remember(lines) { mutableStateOf(LyricScrollRun(0, 0f, LYRIC_SETTLE_MS)) }
-    val runElapsed = remember(lines) { mutableFloatStateOf(0f) }
-    LaunchedEffect(lyricRun.id) {
-        if (lyricRun.id == 0) return@LaunchedEffect
-        animate(
-            initialValue = 0f,
-            targetValue = lyricRun.spanMs,
-            animationSpec = tween(lyricRun.spanMs.toInt(), easing = LinearEasing),
-        ) { value, _ -> runElapsed.floatValue = value }
-    }
 
     val nestedScrollConnection = remember(listState) {
         object : NestedScrollConnection {
@@ -282,14 +248,16 @@ fun SyncedLyricsView(
                 .firstOrNull { it.index == activeIndex }
             if (activeItem != null) {
                 val viewport = listState.layoutInfo
-                val targetOffset = (viewport.viewportStartOffset + viewport.viewportEndOffset - activeItem.size) / 2f
+                val vpSpan = (viewport.viewportEndOffset - viewport.viewportStartOffset).toFloat()
+                val targetOffset = viewport.viewportStartOffset + vpSpan * 0.42f - activeItem.size * 0.5f
                 val distance = activeItem.offset - targetOffset
-                val span = scrollLead(lines, activeIndex)
-                lyricRun = LyricScrollRun(lyricRun.id + 1, distance, span)
-                listState.animateScrollBy(
-                    value = distance,
-                    animationSpec = tween(durationMillis = span, easing = LyricEasing),
-                )
+                if (abs(distance) > 2f) {
+                    val span = lyricScrollLead(lines, activeIndex)
+                    listState.animateScrollBy(
+                        value = distance,
+                        animationSpec = tween(durationMillis = span, easing = LyricEasing),
+                    )
+                }
             } else {
                 val vpHeight = listState.layoutInfo.viewportSize.height
                 val approxOffset = if (vpHeight > 0) -(vpHeight * 0.38f).roundToInt() else -140
@@ -301,7 +269,8 @@ fun SyncedLyricsView(
                     .firstOrNull { it.index == activeIndex }
                 if (settled != null) {
                     val viewport = listState.layoutInfo
-                    val targetOffset = (viewport.viewportStartOffset + viewport.viewportEndOffset - settled.size) / 2f
+                    val vpSpan = (viewport.viewportEndOffset - viewport.viewportStartOffset).toFloat()
+                    val targetOffset = viewport.viewportStartOffset + vpSpan * 0.42f - settled.size * 0.5f
                     listState.animateScrollBy(
                         value = settled.offset - targetOffset,
                         animationSpec = tween(durationMillis = LYRIC_SETTLE_MS, easing = LyricEasing),
@@ -332,7 +301,8 @@ fun SyncedLyricsView(
                         .firstOrNull { it.index == activeIndex }
                     if (activeItem != null) {
                         val viewport = listState.layoutInfo
-                        val targetOffset = (viewport.viewportStartOffset + viewport.viewportEndOffset - activeItem.size) / 2f
+                        val vpSpan = (viewport.viewportEndOffset - viewport.viewportStartOffset).toFloat()
+                        val targetOffset = viewport.viewportStartOffset + vpSpan * 0.42f - activeItem.size * 0.5f
                         val delta = activeItem.offset - targetOffset
                         if (abs(delta) > 1f) {
                             isProgrammaticScroll = true
@@ -380,35 +350,39 @@ fun SyncedLyricsView(
                 items = lines,
                 key = { i, line -> "${line.startMs}_$i" },
             ) { index, line ->
+                val isUnsynced = lines.isNotEmpty() && lines.all { it.startMs < 0L }
                 val distance = if (activeIndex >= 0) abs(index - activeIndex) else 2
                 val isCurrent = index == activeIndex
 
-                // Interlude gap check
+                // Interlude gap check (derivedStateOf avoids per-frame recomposition while idle)
                 val nextLine = lines.getOrNull(index + 1)
                 val showInterludeAfter = nextLine != null && (nextLine.startMs - line.endMs) >= 4500L
-                val isInterludeActive = isCurrent && showInterludeAfter && positionProvider() >= line.endMs
-
-                // Rows below the focus line trail the scroll slightly (wave), nearby rows only.
-                val behind = if (lyricRun.delta >= 0f) index - activeIndex else activeIndex - index
-                val staggerDelay = behind.coerceIn(0, STAGGER_STEPS) * STAGGER_FRACTION * lyricRun.durationMs
+                val isInterludeActive by remember(isCurrent, showInterludeAfter, line.endMs) {
+                    derivedStateOf { isCurrent && showInterludeAfter && smoothPosMs >= line.endMs }
+                }
 
                 val targetAlpha = when {
+                    isUnsynced -> 0.90f
                     isCurrent -> 1.0f
-                    distance == 1 -> 0.55f
-                    distance == 2 -> 0.35f
-                    else -> 0.18f
+                    distance == 1 -> 0.45f
+                    distance == 2 -> 0.28f
+                    else -> 0.16f
                 }
                 val animAlpha by animateFloatAsState(
                     targetValue = targetAlpha,
-                    animationSpec = tween(durationMillis = LYRIC_SETTLE_MS, easing = LyricEasing),
+                    animationSpec = tween(
+                        durationMillis = LYRIC_SETTLE_MS,
+                        easing = LyricEasing,
+                    ),
                     label = "lyricsLineAlpha",
                 )
 
-                // Animated scale
+                // Animated scale anchored to alignment edge so text never wobbles sideways
                 val targetScale = when {
-                    isCurrent -> 1.03f
-                    distance == 1 -> 0.97f
-                    else -> 0.94f
+                    isUnsynced -> 1.0f
+                    isCurrent -> 1.0f
+                    distance == 1 -> 0.95f
+                    else -> 0.92f
                 }
                 val animScale by animateFloatAsState(
                     targetValue = targetScale,
@@ -417,12 +391,12 @@ fun SyncedLyricsView(
                 )
 
                 // Distance-based blur (draw phase only)
-                val targetBlurRadius: Dp = if (enableBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val targetBlurRadius: Dp = if (!isUnsynced && enableBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     when {
                         isCurrent -> 0.dp
-                        distance == 1 -> 1.5.dp
-                        distance == 2 -> 3.dp
-                        else -> 5.dp
+                        distance == 1 -> 1.2.dp
+                        distance == 2 -> 2.5.dp
+                        else -> 4.5.dp
                     }
                 } else 0.dp
                 val blurRadius by animateDpAsState(
@@ -441,17 +415,24 @@ fun SyncedLyricsView(
                     LyricsPosition.CENTER -> TextAlign.Center
                     LyricsPosition.RIGHT -> TextAlign.End
                 }
-                val flowArrangement = when (lyricsPosition) {
-                    LyricsPosition.LEFT -> Arrangement.Start
-                    LyricsPosition.CENTER -> Arrangement.Center
-                    LyricsPosition.RIGHT -> Arrangement.End
+                val scalePivot = when (lyricsPosition) {
+                    LyricsPosition.LEFT -> TransformOrigin(0f, 0.5f)
+                    LyricsPosition.CENTER -> TransformOrigin(0.5f, 0.5f)
+                    LyricsPosition.RIGHT -> TransformOrigin(1f, 0.5f)
                 }
 
+                val effectiveWords = remember(line.text, line.words, line.startMs) {
+                    buildEffectiveKaraokeWords(line)
+                }
+                val useKaraokeCanvas = isCurrent && !isSelectionMode && effectiveWords.isNotEmpty()
+
                 val isLineSelected = index in selectedIndices
-                val effectiveAlpha = if (isSelectionMode) {
-                    if (isLineSelected) 1.0f else 0.65f
-                } else {
-                    animAlpha
+                // Keep active karaoke canvas at 1.0f alpha so swept words are immediately 100% pure white;
+                // unsung dim base inside SyncedKaraokeLine handles the gentle transition from 0.45f.
+                val effectiveAlpha = when {
+                    isSelectionMode -> if (isLineSelected) 1.0f else 0.65f
+                    useKaraokeCanvas -> 1.0f
+                    else -> animAlpha
                 }
                 val effectiveScale = if (isSelectionMode) 1.0f else animScale
                 val effectiveBlur = if (isSelectionMode) 0.dp else blurRadius
@@ -463,16 +444,7 @@ fun SyncedLyricsView(
                             alpha = effectiveAlpha
                             scaleX = effectiveScale
                             scaleY = effectiveScale
-                            translationY = if (staggerDelay <= 0f || isSelectionMode) {
-                                0f
-                            } else {
-                                val elapsed = runElapsed.floatValue
-                                val duration = lyricRun.durationMs.toFloat()
-                                lyricRun.delta * (
-                                    LyricEasing.transform((elapsed / duration).coerceIn(0f, 1f)) -
-                                        LyricEasing.transform(((elapsed - staggerDelay) / duration).coerceIn(0f, 1f))
-                                    )
-                            }
+                            transformOrigin = scalePivot
                         }
                         .let {
                             if (effectiveBlur > 0.dp && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -534,53 +506,31 @@ fun SyncedLyricsView(
                 ) {
                     val mainFontSize = (lyricsTextSize + 8f).sp
                     val mainLineHeight = ((lyricsTextSize + 8f) * 1.18f).sp
-                    if (isCurrent && line.isWordSynced) {
-                        val wordGroups = remember(line.text, line.words) {
-                            groupSyncWordsByWhitespace(line.text, line.words)
-                        }
-                        FlowRow(
+                    val lineTextStyle = LocalTextStyle.current.copy(
+                        fontSize = mainFontSize,
+                        lineHeight = mainLineHeight,
+                        fontWeight = FontWeight.Bold,
+                        fontStyle = FontStyle.Normal,
+                        textAlign = textAlignment,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        lineHeightStyle = LineHeightStyle(
+                            alignment = LineHeightStyle.Alignment.Center,
+                            trim = LineHeightStyle.Trim.Both,
+                        ),
+                    )
+                    if (useKaraokeCanvas) {
+                        SyncedKaraokeLine(
+                            text = line.text,
+                            words = effectiveWords,
+                            textStyle = lineTextStyle,
+                            positionProvider = smoothPositionProvider,
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = flowArrangement,
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            wordGroups.forEachIndexed { gi, group ->
-                                if (group.size == 1) {
-                                    ActiveKaraokeWord(
-                                        word = group[0],
-                                        positionProvider = positionProvider,
-                                        animTick = animTick,
-                                        fontSize = mainFontSize,
-                                        fontWeight = FontWeight.Bold,
-                                        fontStyle = FontStyle.Normal,
-                                    )
-                                } else {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        group.forEach { syllable ->
-                                            ActiveKaraokeWord(
-                                                word = syllable,
-                                                positionProvider = positionProvider,
-                                                animTick = animTick,
-                                                fontSize = mainFontSize,
-                                                fontWeight = FontWeight.Bold,
-                                                fontStyle = FontStyle.Normal,
-                                            )
-                                        }
-                                    }
-                                }
-                                if (gi < wordGroups.lastIndex) {
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                }
-                            }
-                        }
+                        )
                     } else {
                         Text(
                             text = line.text,
                             color = Color.White,
-                            fontSize = mainFontSize,
-                            lineHeight = mainLineHeight,
-                            fontWeight = FontWeight.Bold,
-                            fontStyle = FontStyle.Normal,
-                            textAlign = textAlignment,
+                            style = lineTextStyle,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -715,64 +665,25 @@ fun SyncedLyricsView(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Active Word Karaoke Sweep (Draw Phase Only — 60/120 FPS continuous sweep)
+// Single-Pass Draw-Phase Karaoke Sweep — delegates to shared KaraokeLine.kt
 // ─────────────────────────────────────────────────────────────────────────────
 
 @Composable
-private fun ActiveKaraokeWord(
-    word: SyncWord,
+private fun SyncedKaraokeLine(
+    text: String,
+    words: List<SyncWord>,
+    textStyle: TextStyle,
     positionProvider: () -> Long,
-    animTick: Long,
-    fontSize: TextUnit,
-    fontWeight: FontWeight,
-    fontStyle: FontStyle,
+    modifier: Modifier = Modifier,
 ) {
-    val durationMs = (word.endMs - word.startMs).coerceAtLeast(120L)
-    val safeEndMs = word.startMs + durationMs
-
-    Box {
-        // Base dim word
-        Text(
-            text = word.text,
-            color = Color.White.copy(alpha = 0.30f),
-            fontSize = fontSize,
-            fontWeight = fontWeight,
-            fontStyle = fontStyle,
-            maxLines = 1,
-            softWrap = false,
-        )
-
-        // Highlight overlay with frame-clock subscribed draw-phase sweep
-        Text(
-            text = word.text,
-            color = Color.White,
-            fontSize = fontSize,
-            fontWeight = fontWeight,
-            fontStyle = fontStyle,
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.drawWithContent {
-                // Reading animTick subscribes draw phase to every VSYNC frame
-                @Suppress("UNUSED_VARIABLE")
-                val tick = animTick
-                val pos = positionProvider()
-                val rawProgress = when {
-                    pos <= word.startMs -> 0f
-                    pos >= safeEndMs -> 1f
-                    else -> ((pos - word.startMs).toFloat() / durationMs.toFloat())
-                }
-                // Cubic smoothstep for liquid word reveal
-                val p = (rawProgress * rawProgress * (3f - 2f * rawProgress)).coerceIn(0f, 1f)
-
-                if (p > 0f) {
-                    val sweepX = size.width * p
-                    clipRect(left = 0f, top = 0f, right = sweepX, bottom = size.height) {
-                        this@drawWithContent.drawContent()
-                    }
-                }
-            },
-        )
-    }
+    KaraokeLine(
+        text = text,
+        words = words,
+        textStyle = textStyle,
+        positionProvider = positionProvider,
+        modifier = modifier,
+        dimAlpha = 0.28f,
+    )
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -817,64 +728,4 @@ private fun InterludeDots(
             )
         }
     }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Fast O(log N) Binary Search for Current Line
-// ─────────────────────────────────────────────────────────────────────────────
-
-private fun groupSyncWordsByWhitespace(
-    lineText: String,
-    words: List<com.metrolist.music.lyrics.SyncWord>,
-): List<List<com.metrolist.music.lyrics.SyncWord>> {
-    if (words.isEmpty()) return emptyList()
-    if (lineText.isBlank()) return words.map { listOf(it) }
-
-    val groups = mutableListOf<MutableList<com.metrolist.music.lyrics.SyncWord>>()
-    var current = mutableListOf<com.metrolist.music.lyrics.SyncWord>()
-    var cursor = 0
-
-    for (word in words) {
-        val token = word.text.trim()
-        if (token.isEmpty()) continue
-        val idx = lineText.indexOf(token, startIndex = cursor, ignoreCase = true)
-        if (idx == -1) {
-            if (current.isNotEmpty()) {
-                groups.add(current)
-                current = mutableListOf()
-            }
-            groups.add(mutableListOf(word))
-            continue
-        }
-        val hasSpaceBefore = current.isEmpty() || lineText.substring(cursor, idx).any { it.isWhitespace() }
-        if (hasSpaceBefore && current.isNotEmpty()) {
-            groups.add(current)
-            current = mutableListOf()
-        }
-        current.add(word)
-        cursor = idx + token.length
-    }
-    if (current.isNotEmpty()) groups.add(current)
-    return if (groups.isEmpty()) words.map { listOf(it) } else groups
-}
-
-private fun findActiveLineIndex(lines: List<SyncLine>, posMs: Long): Int {
-    if (lines.isEmpty() || lines.first().startMs < 0) return -1
-    if (posMs < lines.first().startMs) return -1
-    if (posMs >= lines.last().startMs) return lines.lastIndex
-
-    var low = 0
-    var high = lines.lastIndex
-    while (low <= high) {
-        val mid = (low + high).ushr(1)
-        val line = lines[mid]
-        val nextStart = lines.getOrNull(mid + 1)?.startMs ?: Long.MAX_VALUE
-
-        when {
-            posMs < line.startMs -> high = mid - 1
-            posMs >= nextStart -> low = mid + 1
-            else -> return mid
-        }
-    }
-    return low.coerceIn(0, lines.lastIndex)
 }

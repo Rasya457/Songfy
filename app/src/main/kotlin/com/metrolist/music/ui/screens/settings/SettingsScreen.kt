@@ -67,17 +67,23 @@ import androidx.core.net.toUri
 import androidx.navigation.NavController
 import com.metrolist.music.LocalPlayerAwareWindowInsets
 import com.metrolist.music.R
+import com.metrolist.music.ui.component.SettingsBg
+import com.metrolist.music.ui.component.SettingsCardDark
+import com.metrolist.music.ui.component.SettingsChevronColor
+import com.metrolist.music.ui.component.SettingsDividerColor
+import com.metrolist.music.ui.component.SettingsTextPrimary
+import com.metrolist.music.ui.component.SettingsTextSecondary
 
-// ─── Colors ──────────────────────────────────────────────────────────────────
-private val BgBlack = Color(0xFF000000)
-private val CardDark = Color(0xFF1C1C1E)
-private val DividerColor = Color(0xFF38383A)
-private val TextPrimary = Color(0xFFFFFFFF)
-private val TextSecondary = Color(0xFF8E8E93)
-private val ChevronColor = Color(0xFF636366)
-private val SearchBarBg = Color(0xFF1C1C1E)
-private val BackButtonBg = Color(0xFF1C1C1E)
-private val SectionLabelColor = Color(0xFF8E8E93)
+// ─── Colors (delegated to adaptive SettingsComponents theme tokens) ───────────
+private val BgBlack: Color @Composable get() = SettingsBg
+private val CardDark: Color @Composable get() = SettingsCardDark
+private val DividerColor: Color @Composable get() = SettingsDividerColor
+private val TextPrimary: Color @Composable get() = SettingsTextPrimary
+private val TextSecondary: Color @Composable get() = SettingsTextSecondary
+private val ChevronColor: Color @Composable get() = SettingsChevronColor
+private val SearchBarBg: Color @Composable get() = SettingsCardDark
+private val BackButtonBg: Color @Composable get() = SettingsCardDark
+private val SectionLabelColor: Color @Composable get() = SettingsTextSecondary
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Main Screen

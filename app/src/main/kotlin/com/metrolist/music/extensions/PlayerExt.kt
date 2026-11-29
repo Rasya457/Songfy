@@ -17,10 +17,20 @@ import com.metrolist.music.models.MediaMetadata
 import java.util.ArrayDeque
 
 fun Player.togglePlayPause() {
-    if (!playWhenReady && playbackState == Player.STATE_IDLE) {
-        prepare()
+    when (playbackState) {
+        Player.STATE_IDLE -> {
+            prepare()
+            playWhenReady = true
+        }
+        Player.STATE_ENDED -> {
+            seekTo(0, 0)
+            prepare()
+            playWhenReady = true
+        }
+        else -> {
+            playWhenReady = !playWhenReady
+        }
     }
-    playWhenReady = !playWhenReady
 }
 
 fun Player.toggleRepeatMode() {

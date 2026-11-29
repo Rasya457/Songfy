@@ -74,7 +74,7 @@ class App :
         CrashHandler.install(this)
 
         // Plant logging before extraction services initialize.
-        Timber.plant(Timber.DebugTree())
+        if (BuildConfig.DEBUG) Timber.plant(Timber.DebugTree())
         InnerTubeXPlayer.initialize(this)
 
         applicationScope.launch(Dispatchers.IO) {

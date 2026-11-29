@@ -33,6 +33,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.metrolist.music.R
+import com.songfy.ui.isSongfyDarkTheme
 import com.songfy.ui.songfyLiquidGlass
 
 @Composable
@@ -66,7 +67,7 @@ fun LibrarySearchHeader(
                         .weight(1f)
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                         .songfyLiquidGlass(
-                            dark = isSystemInDarkTheme(),
+                            dark = isSongfyDarkTheme(),
                             shadowElevation = 8.dp,
                             shape = RoundedCornerShape(20.dp),
                         )

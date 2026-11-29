@@ -2803,6 +2803,20 @@ class MusicService :
         if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
             if (playWhenReady) {
                 isPausedByVolumeMute = false
+                // Recover cleanly if user presses Play (from UI, notification, or headset) while
+                // ExoPlayer is stopped in STATE_IDLE or finished in STATE_ENDED.
+                if (player.mediaItemCount > 0 && castConnectionHandler?.isCasting?.value != true) {
+                    when (player.playbackState) {
+                        Player.STATE_IDLE -> {
+                            clearFailedRetryForCurrentSong()
+                            player.prepare()
+                        }
+                        Player.STATE_ENDED -> {
+                            player.seekTo(0, 0)
+                            player.prepare()
+                        }
+                    }
+                }
             }
 
             if (!playWhenReady && !isPausedByVolumeMute) {
@@ -3261,6 +3275,16 @@ class MusicService :
         Timber.tag(TAG).d("Retry count for $mediaId: ${currentRetries + 1}/$MAX_RETRY_PER_SONG")
     }
 
+    fun clearFailedRetryForCurrentSong() {
+        val mediaId = if (::player.isInitialized) player.currentMediaItem?.mediaId else null
+        if (mediaId != null) {
+            resetRetryCount(mediaId)
+            if (player.playerError != null) {
+                songUrlCache.invalidate(mediaId)
+            }
+        }
+    }
+
     /**
      * Resets the retry count for a song (called on successful playback).
      */
@@ -3452,7 +3476,6 @@ class MusicService :
 
         val retryPosition = player.currentPosition
         val retryIndex = player.currentMediaItemIndex
-        val retryPlayWhenReady = player.playWhenReady
         retryJob?.cancel()
         retryJob =
             scope.launch {
@@ -3460,8 +3483,7 @@ class MusicService :
 
                 if (player.currentMediaItem?.mediaId != mediaId ||
                     player.currentMediaItemIndex != retryIndex ||
-                    player.currentPosition != retryPosition ||
-                    player.playWhenReady != retryPlayWhenReady
+                    player.currentPosition != retryPosition
                 ) {
                     Timber.tag(TAG).d("Skipping stale retry for $mediaId after $retryReason")
                     return@launch

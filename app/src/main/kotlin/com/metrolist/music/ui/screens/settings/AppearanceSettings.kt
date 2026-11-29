@@ -763,7 +763,7 @@ fun AppearanceSettings(
                 PlayerSliderColors.getSliderColors(
                     MaterialTheme.colorScheme.primary,
                     PlayerBackgroundStyle.DEFAULT,
-                    isSystemInDarkTheme(),
+                    com.songfy.ui.isSongfyDarkTheme(),
                 )
 
             Column(
