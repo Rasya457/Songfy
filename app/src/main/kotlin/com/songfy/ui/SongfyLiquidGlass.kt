@@ -62,11 +62,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.runtime.staticCompositionLocalOf
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeInput
-import dev.chrisbanes.haze.blur.HazeBlurStyle
-import dev.chrisbanes.haze.blur.hazeBlur
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import kotlin.math.floor
@@ -74,7 +69,6 @@ import kotlin.math.roundToInt
 
 // ---------- Konstanta ala BitChord ----------
 val PillShape = RoundedCornerShape(percent = 50)
-val LocalSongfyHazeState = staticCompositionLocalOf<HazeState?> { null }
 private val BarGutter = 19.dp
 private val BarLift = 6.dp
 private val PillInset = 4.dp
@@ -253,14 +247,7 @@ fun Modifier.songfyLiquidGlass(
         else -> 0.92f
     }
 
-    val hazeState = LocalSongfyHazeState.current
-    val blurStyle = remember { HazeBlurStyle { blurRadius(18.dp) } }
-    val glass = if (blurSupported && hazeState != null) {
-        base.hazeBlur(input = HazeInput.Sources(hazeState), style = blurStyle)
-            .background(tint.copy(alpha = backgroundAlpha))
-    } else {
-        base.background(tint.copy(alpha = backgroundAlpha))
-    }
+    val glass = base.background(tint.copy(alpha = backgroundAlpha))
 
     val borderColor = when {
         highContrast -> if (dark) Color.White.copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.85f)

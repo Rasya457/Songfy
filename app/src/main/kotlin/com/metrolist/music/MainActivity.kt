@@ -962,10 +962,16 @@ class MainActivity : FragmentActivity() {
                 val (liquidGlassEnabled) = rememberPreference(com.metrolist.music.constants.LiquidGlassEnabledKey, defaultValue = true)
                 val isLowTierDevice = com.songfy.ui.rememberIsLowTierDevice()
                 val effectiveLiquidGlass = liquidGlassEnabled && !isLowTierDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                val appBackdrop = rememberLayerBackdrop {
-                    drawRect(baseBg)
-                    drawContent()
-                }
+                val appBackdrop = rememberLayerBackdrop(
+                    // Remembered so the layer is only recreated when the background colour changes;
+                    // a fresh lambda on every recomposition would reset the backdrop and force a re-record.
+                    onDraw = remember(baseBg) {
+                        {
+                            drawRect(baseBg)
+                            drawContent()
+                        }
+                    },
+                )
                 val artistNameAliases by ArtistNameAliases.aliases.collectAsStateWithLifecycle()
 
                 CompositionLocalProvider(

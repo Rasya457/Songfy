@@ -28,10 +28,7 @@ import com.materialkolor.PaletteStyle
 import com.materialkolor.dynamiccolor.ColorSpec
 import com.materialkolor.rememberDynamicColorScheme
 import com.materialkolor.score.Score
-import com.songfy.ui.LocalSongfyHazeState
 import com.songfy.ui.rememberReducedTransparency
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 
 val DefaultThemeColor = Color(0xFFED5564)
 
