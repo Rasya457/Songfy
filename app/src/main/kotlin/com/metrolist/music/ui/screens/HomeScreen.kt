@@ -661,8 +661,13 @@ fun HomeScreen(
     val listenTogetherManager = LocalListenTogetherManager.current
     val isListenTogetherGuest = listenTogetherManager?.let { it.isInRoom && !it.isHost } ?: false
 
-    val isPlaying = playerConnection?.isEffectivelyPlaying?.collectAsStateWithLifecycle()?.value ?: false
-    val mediaMetadata = playerConnection?.mediaMetadata?.collectAsStateWithLifecycle()?.value
+    // Hold the State objects instead of unwrapping them here. Reading .value at this level makes
+    // every play/pause and track change invalidate the whole HomeScreen body, which rebuilds the
+    // LazyColumn content and every section's item lambdas (they capture these values). Every use
+    // below is inside an item scope or a click handler, so reading .value there keeps the
+    // recomposition scoped to the items that actually change.
+    val isPlayingState = playerConnection?.isEffectivelyPlaying?.collectAsStateWithLifecycle()
+    val mediaMetadataState = playerConnection?.mediaMetadata?.collectAsStateWithLifecycle()
 
     val quickPicks by viewModel.quickPicks.collectAsStateWithLifecycle()
     val forgottenFavorites by viewModel.forgottenFavorites.collectAsStateWithLifecycle()
@@ -814,7 +819,7 @@ fun HomeScreen(
                             .combinedClickable(
                                 onClick = {
                                     if (!isListenTogetherGuest) {
-                                        if (it.id == mediaMetadata?.id) {
+                                        if (it.id == mediaMetadataState?.value?.id) {
                                             playerConnection?.togglePlayPause()
                                         } else {
                                             playerConnection?.playQueue(
@@ -842,16 +847,16 @@ fun HomeScreen(
                                     }
                                 },
                             ),
-                    isActive = it.id == mediaMetadata?.id,
-                    isPlaying = isPlaying,
+                    isActive = it.id == mediaMetadataState?.value?.id,
+                    isPlaying = isPlayingState?.value ?: false,
                 )
             }
 
             is Album -> {
                 AlbumGridItem(
                     album = it,
-                    isActive = it.id == mediaMetadata?.album?.id,
-                    isPlaying = isPlaying,
+                    isActive = it.id == mediaMetadataState?.value?.album?.id,
+                    isPlaying = isPlayingState?.value ?: false,
                     coroutineScope = scope,
                     modifier =
                         Modifier
@@ -906,8 +911,8 @@ fun HomeScreen(
     val ytGridItem: @Composable (YTItem) -> Unit = { item ->
         YouTubeGridItem(
             item = item,
-            isActive = item.id in listOf(mediaMetadata?.album?.id, mediaMetadata?.id),
-            isPlaying = isPlaying,
+            isActive = item.id in listOf(mediaMetadataState?.value?.album?.id, mediaMetadataState?.value?.id),
+            isPlaying = isPlayingState?.value ?: false,
             coroutineScope = scope,
             thumbnailRatio = 1f,
             modifier =
@@ -1675,8 +1680,8 @@ fun HomeScreen(
                                             SongListItem(
                                                 song = song!!,
                                                 showInLibraryIcon = true,
-                                                isActive = song!!.id == mediaMetadata?.id,
-                                                isPlaying = isPlaying,
+                                                isActive = song!!.id == mediaMetadataState?.value?.id,
+                                                isPlaying = isPlayingState?.value ?: false,
                                                 isSwipeable = false,
                                                 trailingContent = {
                                                     IconButton(
@@ -1701,7 +1706,7 @@ fun HomeScreen(
                                                         .combinedClickable(
                                                             onClick = {
                                                                 if (!isListenTogetherGuest) {
-                                                                    if (song!!.id == mediaMetadata?.id) {
+                                                                    if (song!!.id == mediaMetadataState?.value?.id) {
                                                                         playerConnection?.togglePlayPause()
                                                                     } else {
                                                                         playerConnection?.playQueue(
@@ -1939,8 +1944,8 @@ fun HomeScreen(
                                             SongListItem(
                                                 song = song!!,
                                                 showInLibraryIcon = true,
-                                                isActive = song!!.id == mediaMetadata?.id,
-                                                isPlaying = isPlaying,
+                                                isActive = song!!.id == mediaMetadataState?.value?.id,
+                                                isPlaying = isPlayingState?.value ?: false,
                                                 isSwipeable = false,
                                                 trailingContent = {
                                                     IconButton(
@@ -1966,7 +1971,7 @@ fun HomeScreen(
                                                         .combinedClickable(
                                                             onClick = {
                                                                 if (!isListenTogetherGuest) {
-                                                                    if (song!!.id == mediaMetadata?.id) {
+                                                                    if (song!!.id == mediaMetadataState?.value?.id) {
                                                                         playerConnection?.togglePlayPause()
                                                                     } else {
                                                                         playerConnection?.playQueue(
@@ -2168,8 +2173,8 @@ fun HomeScreen(
                                             ) { song ->
                                                 YouTubeListItem(
                                                     item = song,
-                                                    isActive = song.id == mediaMetadata?.id,
-                                                    isPlaying = isPlaying,
+                                                    isActive = song.id == mediaMetadataState?.value?.id,
+                                                    isPlaying = isPlayingState?.value ?: false,
                                                     isSwipeable = false,
                                                     trailingContent = {
                                                         IconButton(
