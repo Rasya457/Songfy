@@ -341,11 +341,17 @@ class HomeViewModel @Inject constructor(
                     val endpoint = YouTube.next(WatchEndpoint(videoId = recentSong.id)).getOrNull()?.relatedEndpoint
                     if (endpoint != null) {
                         YouTube.related(endpoint).onSuccess { page ->
-                            // Convert YouTube songs to local Song format if they exist in database
-                            page.songs.take(10).forEach { ytSong ->
-                                database.song(ytSong.id).first()?.let { localSong ->
-                                    if (!hideVideoSongs || !localSong.song.isVideo) {
-                                        ytSimilarSongs.add(localSong)
+                            // Convert YouTube songs to local Song format if they exist in database.
+                            // One query instead of one @Transaction per song; the ids are then
+                            // walked in their original order so the result order is unchanged.
+                            val ytSongIds = page.songs.take(10).map { it.id }
+                            if (ytSongIds.isNotEmpty()) {
+                                val localSongsById = database.getSongsByIds(ytSongIds).associateBy { it.id }
+                                ytSongIds.forEach { id ->
+                                    localSongsById[id]?.let { localSong ->
+                                        if (!hideVideoSongs || !localSong.song.isVideo) {
+                                            ytSimilarSongs.add(localSong)
+                                        }
                                     }
                                 }
                             }
