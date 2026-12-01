@@ -166,7 +166,8 @@ android {
                 }
         }
         // Same as release, but signed with the debug key so :benchmark can install it.
-        // AGP marks this build type profileable, which the macrobenchmark library requires.
+        // AGP does not make custom build types profileable, so app/src/benchmark/AndroidManifest.xml
+        // declares <profileable android:shell="true" /> for this variant only.
         create("benchmark") {
             initWith(getByName("release"))
             signingConfig = signingConfigs.getByName("debug")

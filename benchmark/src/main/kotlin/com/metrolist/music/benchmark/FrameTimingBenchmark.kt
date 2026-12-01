@@ -21,7 +21,7 @@ import org.junit.runner.RunWith
 /**
  * Frame timing for the flows named in the performance brief. Run with:
  *
- *     ./gradlew :benchmark:connectedFossReleaseAndroidTest \
+ *     ./gradlew :benchmark:connectedFossBenchmarkAndroidTest \
  *         -Pandroid.testInstrumentationRunnerArguments.class=com.metrolist.music.benchmark.FrameTimingBenchmark
  *
  * Each test reports frameDurationCpuMs / frameOverrunMs p50, p90, p99. The liquid-glass toggle is a

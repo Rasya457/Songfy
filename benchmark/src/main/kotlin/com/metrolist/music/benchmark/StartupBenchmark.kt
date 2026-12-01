@@ -19,7 +19,7 @@ import org.junit.runner.RunWith
 /**
  * Cold start benchmarks. Runs against the shipped (minified) release build:
  *
- *     ./gradlew :benchmark:connectedFossReleaseAndroidTest
+ *     ./gradlew :benchmark:connectedFossBenchmarkAndroidTest
  *
  * Reports timeToInitialDisplayMs per iteration; compare the "NoProfile" and "BaselineProfile"
  * cases to see what the shipped profile is actually buying.
