@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!--
+      Macrobenchmark (androidx.benchmark) can only read frame timings from a profileable
+      process. AGP does not inject this into custom build types, so it is declared here and
+      applies to the `benchmark` build type only — release builds are not profileable.
+    -->
+    <application>
+        <profileable android:shell="true" />
+    </application>
+</manifest>

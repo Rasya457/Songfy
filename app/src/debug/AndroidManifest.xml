@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Debug builds only: frame-timing logs. Not present in release. -->
+        <provider
+            android:name=".debug.JankStatsProvider"
+            android:authorities="${applicationId}.jankstats"
+            android:exported="false"
+            android:initOrder="1000" />
+    </application>
+</manifest>

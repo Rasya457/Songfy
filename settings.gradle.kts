@@ -40,3 +40,5 @@ dependencyResolutionManagement {
 rootProject.name = "Songfy"
 include(":app")
 include(":innertube")
+include(":baselineprofile")
+include(":benchmark")
