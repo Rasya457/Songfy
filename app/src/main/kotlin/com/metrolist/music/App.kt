@@ -254,11 +254,17 @@ class App :
             .apply {
                 crossfade(true)
                 allowHardware(Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
-                // Memory cache for fast image loading (prevents network requests on recomposition)
+                // Cap memory cache more tightly on <=4GB / low-RAM devices to prevent GC pressure
+                val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                val isLowRam = am?.isLowRamDevice == true || runCatching {
+                    val info = ActivityManager.MemoryInfo()
+                    am?.getMemoryInfo(info)
+                    info.totalMem in 1L until 4_600_000_000L
+                }.getOrDefault(false)
                 memoryCache {
                     MemoryCache
                         .Builder()
-                        .maxSizePercent(context, 0.25)
+                        .maxSizePercent(context, if (isLowRam) 0.15 else 0.25)
                         .build()
                 }
                 if (cacheSize == 0) {

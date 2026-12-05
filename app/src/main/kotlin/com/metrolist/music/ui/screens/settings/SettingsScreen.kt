@@ -109,10 +109,13 @@ fun SettingsScreen(
 
     val allItems = remember {
         buildList {
+            add(SettingsEntry("Account & integrations", "account_cloud"))
+            add(SettingsEntry("Login YouTube Music", "youtube_login"))
             add(SettingsEntry(context.getString(R.string.integrations), "settings/integrations"))
             add(SettingsEntry(context.getString(R.string.listen_together), "settings/integrations/listen_together"))
             add(SettingsEntry(context.getString(R.string.appearance), "settings/appearance"))
             add(SettingsEntry(context.getString(R.string.player_and_audio), "settings/player"))
+            add(SettingsEntry(context.getString(R.string.equalizer), "equalizer"))
             add(SettingsEntry(context.getString(R.string.content), "settings/content"))
             add(SettingsEntry(context.getString(R.string.storage), "settings/storage"))
             add(SettingsEntry(context.getString(R.string.backup_restore), "settings/backup_restore"))
@@ -219,17 +222,11 @@ fun SettingsScreen(
 
                     SettingsGroupCard {
                         SettingsRow(
-                            icon = painterResource(R.drawable.integration),
-                            title = stringResource(R.string.integrations),
-                            showDivider = true,
-                            onClick = { navController.navigate("settings/integrations") },
-                        )
-                        SettingsRow(
-                            icon = painterResource(R.drawable.group),
-                            title = stringResource(R.string.listen_together),
-                            subtitle = stringResource(R.string.listen_together_description),
+                            icon = painterResource(R.drawable.person),
+                            title = "Account & integrations",
+                            subtitle = "Google Cloud, YouTube Music, Discord & Last.fm",
                             showDivider = false,
-                            onClick = { navController.navigate("settings/integrations/listen_together") },
+                            onClick = { navController.navigate("account_cloud") },
                         )
                     }
 
@@ -245,6 +242,13 @@ fun SettingsScreen(
                             title = stringResource(R.string.player_and_audio),
                             showDivider = true,
                             onClick = { navController.navigate("settings/player") },
+                        )
+                        SettingsRow(
+                            icon = painterResource(R.drawable.equalizer),
+                            title = stringResource(R.string.equalizer),
+                            subtitle = "Parametric EQ, 10-Band & AutoEQ",
+                            showDivider = true,
+                            onClick = { navController.navigate("equalizer") },
                         )
                         SettingsRow(
                             icon = painterResource(R.drawable.language),

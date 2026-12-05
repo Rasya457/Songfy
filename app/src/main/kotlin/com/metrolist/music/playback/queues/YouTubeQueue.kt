@@ -17,6 +17,9 @@ class YouTubeQueue(
     private var endpoint: WatchEndpoint,
     override val preloadItem: MediaMetadata? = null,
 ) : Queue {
+    val isRadioMix: Boolean
+        get() = endpoint.playlistId == null || endpoint.playlistId?.startsWith("RD") == true
+
     private var continuation: String? = null
     private var retryCount = 0
     private val maxRetries = 3
@@ -44,15 +47,25 @@ class YouTubeQueue(
                     
                     var items = nextResult.items
                     val relEndpoint = nextResult.relatedEndpoint
-                    
-                    if (isRadioRequest && continuation == null && items.size <= 1) {
-                        if (endpoint.playlistId?.startsWith("RDAMVM") == true) {
-                            throw EmptyRadioQueueException()
-                        } else if (relEndpoint != null) {
-                            val relatedPage = YouTube.related(relEndpoint).getOrNull()
-                            if (relatedPage != null && relatedPage.songs.isNotEmpty()) {
-                                val relatedSongs = relatedPage.songs.filter { it.id != endpoint.videoId }
-                                items = items + relatedSongs
+                    var currentIdx = nextResult.currentIndex
+
+                    if (isRadioRequest && continuation == null && items.size <= 1 && endpoint.playlistId?.startsWith("RDAMVM") == true) {
+                        throw EmptyRadioQueueException()
+                    }
+
+                    // Anchor radio mixes with YouTube.related of the searched/seed song first so initial
+                    // Up Next tracks match its genre/vibe instead of drifting toward general account history.
+                    if (isRadioRequest && continuation == null && relEndpoint != null) {
+                        val relatedPage = YouTube.related(relEndpoint).getOrNull()
+                        if (relatedPage != null && relatedPage.songs.isNotEmpty()) {
+                            val relatedSongs = relatedPage.songs.filter { it.id != endpoint.videoId }
+                            if (items.isNotEmpty()) {
+                                val safeCurIdx = (currentIdx ?: 0).coerceIn(0, items.lastIndex)
+                                items = (items.take(safeCurIdx + 1) + relatedSongs + items.drop(safeCurIdx + 1))
+                                    .distinctBy { it.id }
+                                currentIdx = safeCurIdx
+                            } else {
+                                items = relatedSongs.distinctBy { it.id }
                             }
                         }
                     }
@@ -63,7 +76,7 @@ class YouTubeQueue(
                     return@withContext Queue.Status(
                         title = nextResult.title,
                         items = items.map { it.toMediaItem() },
-                        mediaItemIndex = nextResult.currentIndex ?: 0,
+                        mediaItemIndex = currentIdx ?: 0,
                     )
                 } catch (e: Exception) {
                     lastException = e

@@ -9,11 +9,20 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.shape.CircleShape
+import com.metrolist.music.ui.component.applePressScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -1018,8 +1027,26 @@ fun ArtistScreen(
         )
     }
 
+    val topBarBgColor by animateColorAsState(
+        targetValue = if (transparentAppBar) Color.Transparent else MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+        animationSpec = tween(220),
+        label = "artistTopBarBg",
+    )
+
     TopAppBar(
-        title = { if (!transparentAppBar) Text(displayArtistName.orEmpty()) },
+        title = {
+            AnimatedVisibility(
+                visible = !transparentAppBar,
+                enter = fadeIn(tween(180)) + slideInVertically(spring(dampingRatio = 1f, stiffness = 420f)) { it / 3 },
+                exit = fadeOut(tween(120)),
+            ) {
+                Text(
+                    text = displayArtistName.orEmpty(),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        },
         navigationIcon = {
             ArtistControlButton(
                 size = 40.dp,
@@ -1083,12 +1110,7 @@ fun ArtistScreen(
                 }
             }
         },
-        colors =
-            if (transparentAppBar) {
-                TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
-            } else {
-                TopAppBarDefaults.topAppBarColors()
-            },
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = topBarBgColor),
     )
 }
 
@@ -1102,14 +1124,21 @@ private fun ArtistControlButton(
     onLongClick: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Box(
         modifier =
             modifier
                 .size(size)
+                .applePressScale(interactionSource, pressedScale = 0.90f)
                 .clip(CircleShape)
                 .background(background)
-                .border(0.5.dp, Color.White.copy(alpha = 0.10f), CircleShape)
-                .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+                .border(0.5.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                .combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = onClick,
+                    onLongClick = onLongClick,
+                ),
         contentAlignment = Alignment.Center,
     ) { content() }
 }

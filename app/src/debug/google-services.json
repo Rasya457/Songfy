@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "472815180109",
+    "project_id": "songfyy",
+    "storage_bucket": "songfyy.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:472815180109:android:f94f76d4667e04b1cc3f04",
+        "android_client_info": {
+          "package_name": "com.songfy.music.debug"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "472815180109-pl925gj5gboji593b3hpm4a1r8vq7pou.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.songfy.music.debug",
+            "certificate_hash": "3ae25f7d08f86b148559b2b4d5fae10e7ca2b60c"
+          }
+        },
+        {
+          "client_id": "472815180109-4eqe8er7rsrlcc6j9jqqoibo3g02f8dj.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCROpehrMJb9RAU2jos7k-iEPyNN1pb4Nc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "472815180109-4eqe8er7rsrlcc6j9jqqoibo3g02f8dj.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

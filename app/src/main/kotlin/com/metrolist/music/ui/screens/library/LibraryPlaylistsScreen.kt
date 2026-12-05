@@ -111,6 +111,7 @@ fun LibraryPlaylistsScreen(
     viewModel: LibraryPlaylistsViewModel = hiltViewModel(),
     initialTextFieldValue: String? = null,
     allowSyncing: Boolean = true,
+    showAutoPlaylists: Boolean = true,
 ) {
     val menuState = LocalMenuState.current
     val haptic = LocalHapticFeedback.current
@@ -211,6 +212,7 @@ fun LibraryPlaylistsScreen(
 
     val visibleResults = remember(
         filteredPlaylists,
+        showAutoPlaylists,
         showLikedPlaylist,
         showDownloadedPlaylist,
         showCachedPlaylists,
@@ -219,7 +221,7 @@ fun LibraryPlaylistsScreen(
         topSize,
     ) {
         buildList {
-            if (showLikedPlaylist) {
+            if (showAutoPlaylists && showLikedPlaylist) {
                 add(
                     VisiblePlaylistItem(
                         key = "likedPlaylist",
@@ -229,7 +231,7 @@ fun LibraryPlaylistsScreen(
                     ),
                 )
             }
-            if (showDownloadedPlaylist) {
+            if (showAutoPlaylists && showDownloadedPlaylist) {
                 add(
                     VisiblePlaylistItem(
                         key = "downloadedPlaylist",
@@ -239,7 +241,7 @@ fun LibraryPlaylistsScreen(
                     ),
                 )
             }
-            if (showCachedPlaylists) {
+            if (showAutoPlaylists && showCachedPlaylists) {
                 add(
                     VisiblePlaylistItem(
                         key = "cachedPlaylist",
@@ -249,7 +251,7 @@ fun LibraryPlaylistsScreen(
                     ),
                 )
             }
-            if (showTopPlaylists) {
+            if (showAutoPlaylists && showTopPlaylists) {
                 add(
                     VisiblePlaylistItem(
                         key = "TopPlaylist",
@@ -259,7 +261,7 @@ fun LibraryPlaylistsScreen(
                     ),
                 )
             }
-            if (showUploadedPlaylists) {
+            if (showAutoPlaylists && showUploadedPlaylists) {
                 add(
                     VisiblePlaylistItem(
                         key = "uploadedPlaylist",

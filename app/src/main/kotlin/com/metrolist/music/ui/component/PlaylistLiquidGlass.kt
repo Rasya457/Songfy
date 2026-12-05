@@ -1,11 +1,20 @@
 package com.metrolist.music.ui.component
 
 import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -49,6 +58,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -76,6 +86,24 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.Duration
 import java.time.LocalDateTime
+
+@Composable
+fun Modifier.applePressScale(
+    interactionSource: InteractionSource,
+    pressedScale: Float = 0.94f,
+): Modifier {
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val reducedMotion = rememberReducedMotion()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed && !reducedMotion) pressedScale else 1f,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 520f),
+        label = "applePressScale",
+    )
+    return this.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
 
 @Immutable
 data class PlaylistCoverPalette(
@@ -209,12 +237,13 @@ fun PlaylistFloatingTopBar(
     onBackClick: () -> Unit,
     onSelectAllChange: () -> Unit,
     onSelectionMoreClick: () -> Unit,
-    onSearchClick: () -> Unit,
+    onSearchClick: (() -> Unit)?,
     onShareClick: (() -> Unit)?,
     onMoreClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val backInteraction = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
             .zIndex(10f)
@@ -227,12 +256,17 @@ fun PlaylistFloatingTopBar(
         Box(
             modifier = Modifier
                 .size(44.dp)
+                .applePressScale(backInteraction, pressedScale = 0.91f)
                 .songfyLiquidGlass(
                     dark = true,
                     shadowElevation = 10.dp,
                     shape = CircleShape,
                 )
-                .clickable(onClick = onBackClick),
+                .clickable(
+                    interactionSource = backInteraction,
+                    indication = null,
+                    onClick = onBackClick,
+                ),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
@@ -285,20 +319,28 @@ fun PlaylistFloatingTopBar(
                     .weight(1f)
                     .padding(horizontal = 12.dp),
             )
-        } else if (showTitle) {
-            Text(
-                text = title,
-                color = Color.White,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        } else {
+            Box(
                 modifier = Modifier
                     .weight(1f)
                     .padding(horizontal = 12.dp),
-            )
-        } else {
-            Spacer(modifier = Modifier.weight(1f))
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showTitle,
+                    enter = fadeIn(tween(180)) + slideInVertically(spring(dampingRatio = 1f, stiffness = 420f)) { it / 3 },
+                    exit = fadeOut(tween(120)),
+                ) {
+                    Text(
+                        text = title,
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
 
         // Right Liquid Glass action pill
@@ -350,19 +392,21 @@ fun PlaylistFloatingTopBar(
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onSearchClick),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.search),
-                        contentDescription = stringResource(R.string.search),
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp),
-                    )
+                if (onSearchClick != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onSearchClick),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.search),
+                            contentDescription = stringResource(R.string.search),
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
                 if (onShareClick != null) {
                     Box(
@@ -408,6 +452,10 @@ fun PlaylistActionRow(
     enabled: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
+    val shuffleInteraction = remember { MutableInteractionSource() }
+    val playInteraction = remember { MutableInteractionSource() }
+    val downloadInteraction = remember { MutableInteractionSource() }
+
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -419,10 +467,12 @@ fun PlaylistActionRow(
         Surface(
             onClick = onShuffleClick,
             enabled = enabled,
+            interactionSource = shuffleInteraction,
             shape = CircleShape,
             color = Color.White.copy(alpha = 0.16f),
             modifier = Modifier
                 .size(48.dp)
+                .applePressScale(shuffleInteraction, pressedScale = 0.91f)
                 .border(0.5.dp, Color.White.copy(alpha = 0.20f), CircleShape),
         ) {
             Box(contentAlignment = Alignment.Center) {
@@ -439,11 +489,13 @@ fun PlaylistActionRow(
         Surface(
             onClick = onPlayClick,
             enabled = enabled,
+            interactionSource = playInteraction,
             shape = CircleShape,
             color = Color.White,
             modifier = Modifier
                 .height(48.dp)
-                .widthIn(min = 148.dp),
+                .widthIn(min = 148.dp)
+                .applePressScale(playInteraction, pressedScale = 0.95f),
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 28.dp),
@@ -470,10 +522,12 @@ fun PlaylistActionRow(
         Surface(
             onClick = onDownloadClick,
             enabled = enabled,
+            interactionSource = downloadInteraction,
             shape = CircleShape,
             color = Color.White.copy(alpha = 0.16f),
             modifier = Modifier
                 .size(48.dp)
+                .applePressScale(downloadInteraction, pressedScale = 0.91f)
                 .border(0.5.dp, Color.White.copy(alpha = 0.20f), CircleShape),
         ) {
             Box(contentAlignment = Alignment.Center) {

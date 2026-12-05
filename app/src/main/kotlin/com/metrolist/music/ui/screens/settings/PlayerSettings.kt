@@ -18,7 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
+import com.metrolist.music.ui.component.SongfyIosSwitch as Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -39,6 +39,7 @@ import com.metrolist.music.R
 import com.metrolist.music.constants.AudioNormalizationKey
 import com.metrolist.music.constants.AudioOffload
 import com.metrolist.music.constants.AudioTrackPlaybackParamsKey
+import com.metrolist.music.constants.HighResFloatOutputKey
 import com.metrolist.music.constants.AudioQuality
 import com.metrolist.music.constants.AudioQualityKey
 import com.metrolist.music.constants.AutoDownloadOnLikeKey
@@ -138,6 +139,11 @@ fun PlayerSettings(
 
     val (audioTrackPlaybackParams, onAudioTrackPlaybackParamsChange) = rememberPreference(
         key = AudioTrackPlaybackParamsKey,
+        defaultValue = true
+    )
+
+    val (highResFloatOutput, onHighResFloatOutputChange) = rememberPreference(
+        key = HighResFloatOutputKey,
         defaultValue = true
     )
 
@@ -470,6 +476,29 @@ fun PlayerSettings(
                         )
                     },
                     onClick = { onAudioTrackPlaybackParamsChange(!audioTrackPlaybackParams) }
+                ))
+                add(Material3SettingsItem(
+                    icon = painterResource(R.drawable.graphic_eq),
+                    title = { Text(stringResource(R.string.high_res_float_output)) },
+                    description = {
+                        Text(stringResource(R.string.high_res_float_output_description))
+                    },
+                    trailingContent = {
+                        Switch(
+                            checked = highResFloatOutput,
+                            onCheckedChange = onHighResFloatOutputChange,
+                            thumbContent = {
+                                Icon(
+                                    painter = painterResource(
+                                        id = if (highResFloatOutput) R.drawable.check else R.drawable.close
+                                    ),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize)
+                                )
+                            }
+                        )
+                    },
+                    onClick = { onHighResFloatOutputChange(!highResFloatOutput) }
                 ))
                 // Only show Cast setting in GMS builds (not in F-Droid/FOSS)
                 if (BuildConfig.CAST_AVAILABLE) {

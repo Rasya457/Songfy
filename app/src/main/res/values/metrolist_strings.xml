@@ -1013,5 +1013,20 @@
     <string name="liquid_glass_effect">Liquid Glass</string>
     <string name="liquid_glass_effect_desc">Use translucent glass blur and lens refraction effects (turn off for solid surfaces and better battery life)</string>
     <string name="liquid_glass_requires_android_12">Requires Android 12 or higher</string>
+    <string name="slider_style_capsule">Capsule</string>
+    <string name="slider_style_line">Line</string>
+    <string name="slider_style_waveform">Waveform</string>
+    <string name="slider_style_new_bar">New Bar</string>
+    <string name="artwork_style">Artwork style</string>
+    <string name="artwork_style_default">Default</string>
+    <string name="artwork_style_circle">Circle</string>
+    <string name="artwork_style_full">Full</string>
+    <string name="artwork_style_shape">Shape</string>
+    <string name="player_theme_color">Color</string>
+    <string name="player_theme_transparent">Transparent</string>
+    <string name="player_theme_glow">Glow</string>
+    <string name="player_theme_mesh">Mesh</string>
+    <string name="high_res_float_output">Hi-Res 32-bit Float Audio</string>
+    <string name="high_res_float_output_description">Process audio in 32-bit float PCM for maximum EQ headroom and 24-bit/FLAC fidelity (restart app to apply)</string>
 </resources>
 

@@ -7,6 +7,9 @@ import androidx.media3.common.util.UnstableApi
 import com.metrolist.music.eq.audio.CustomEqualizerAudioProcessor
 import com.metrolist.music.eq.data.ParametricEQ
 import com.metrolist.music.eq.data.SavedEQProfile
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -22,6 +25,8 @@ class EqualizerService @Inject constructor() {
     private val audioProcessors = mutableListOf<CustomEqualizerAudioProcessor>()
     private var pendingProfile: SavedEQProfile? = null
     private var shouldDisable: Boolean = false
+    private val _isEqActive = MutableStateFlow(false)
+    val isEqActive: StateFlow<Boolean> = _isEqActive.asStateFlow()
 
     companion object {
         private const val TAG = "EqualizerService"
@@ -70,6 +75,7 @@ class EqualizerService @Inject constructor() {
 
         pendingProfile = profile // Keep it for future processors
         shouldDisable = false
+        _isEqActive.value = true
         
         var success = true
         var lastError: Exception? = null
@@ -104,11 +110,13 @@ class EqualizerService @Inject constructor() {
             Timber.tag(TAG).w("No audio processors set yet. Storing disable as pending")
             shouldDisable = true
             pendingProfile = null
+            _isEqActive.value = false
             return
         }
 
         shouldDisable = true // Keep state
         pendingProfile = null
+        _isEqActive.value = false
 
         audioProcessors.forEach { processor ->
             try {

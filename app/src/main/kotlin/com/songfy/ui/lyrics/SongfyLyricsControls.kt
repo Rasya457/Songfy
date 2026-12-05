@@ -50,6 +50,11 @@ class SongfyLyricsAutoHideState internal constructor() {
         }
     }
 
+    /** Hides the deck immediately (e.g. while the user reads ahead by scrolling down). */
+    fun conceal() {
+        controlsOpen = false
+    }
+
     internal fun hide() {
         controlsOpen = false
     }

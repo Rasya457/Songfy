@@ -322,6 +322,13 @@ fun StatsScreen(
                         artist.name.contains(query.text, ignoreCase = true)
                     }
 
+            item(key = "recap_blend_quick_row") {
+                com.metrolist.music.ui.screens.recap.RecapAndBlendQuickRow(
+                    onRecapClick = { navController.navigate("monthly_recap") },
+                    onBlendClick = { navController.navigate("blend") },
+                )
+            }
+
             item(key = "choice_chips") {
                 ChoiceChipsRow(
                     chips =

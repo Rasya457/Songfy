@@ -13,7 +13,11 @@ import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import com.metrolist.music.ui.component.applePressScale
+import com.metrolist.music.ui.component.rememberReducedMotion
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -124,7 +128,10 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
@@ -170,6 +177,8 @@ import com.metrolist.music.constants.PlayerBackgroundStyle
 import com.metrolist.music.constants.PlayerBackgroundStyleKey
 import com.metrolist.music.constants.PlayerButtonsStyle
 import com.metrolist.music.constants.PlayerButtonsStyleKey
+import com.metrolist.music.constants.ArtworkStyle
+import com.metrolist.music.constants.ArtworkStyleKey
 import com.metrolist.music.constants.SliderStyle
 import com.metrolist.music.constants.SliderStyleKey
 import com.metrolist.music.constants.SquigglySliderKey
@@ -191,12 +200,15 @@ import com.metrolist.music.lyrics.toSyncLine
 import com.metrolist.music.playback.ExoDownloadService
 import com.metrolist.music.playback.PlayerConnection
 import com.metrolist.music.ui.component.BottomSheetState
+import com.metrolist.music.ui.component.LocalLiquidNavState
 import com.metrolist.music.ui.component.CastAudioDialog
 import com.metrolist.music.ui.component.LocalBottomSheetPageState
 import com.metrolist.music.ui.component.LyricsOffsetDialog
 import com.metrolist.music.ui.component.PlayerSheetMotion
 import com.metrolist.music.ui.component.PlayerSleepTimerDialog
 import com.metrolist.music.ui.component.PlayerSliderTrack
+import com.metrolist.music.ui.component.SongfyStyledSlider
+import com.metrolist.music.ui.component.artworkShapeFor
 import com.metrolist.music.ui.component.ShareLyricsSheet
 import com.metrolist.music.ui.component.SongOptionsMenu
 import com.metrolist.music.ui.component.SyncedLyricsView
@@ -316,6 +328,7 @@ fun MornyeNowPlaying(
     val playerBackground by rememberEnumPreference(PlayerBackgroundStyleKey, PlayerBackgroundStyle.BLUR)
     val playerButtonsStyle by rememberEnumPreference(PlayerButtonsStyleKey, PlayerButtonsStyle.DEFAULT)
     val sliderStyle by rememberEnumPreference(SliderStyleKey, SliderStyle.DEFAULT)
+    val artworkStyle by rememberEnumPreference(ArtworkStyleKey, ArtworkStyle.FULL)
     val squigglySlider by rememberPreference(SquigglySliderKey, defaultValue = false)
     val hidePlayerThumbnail by rememberPreference(HidePlayerThumbnailKey, defaultValue = false)
     val cropAlbumArt by rememberPreference(CropAlbumArtKey, defaultValue = false)
@@ -381,6 +394,11 @@ fun MornyeNowPlaying(
         isLyricsOpen = mode == NowPlayingMode.LYRICS && !isSelectingLyricsForShare,
         isInteracting = isScrubbing || isVolumeDragging,
     )
+    // True while the user is reading ahead (scrolled down); cleared as soon as the controls come back.
+    var lyricsReadingAhead by remember { mutableStateOf(false) }
+    LaunchedEffect(lyricsAutoHide.controlsOpen) {
+        if (lyricsAutoHide.controlsOpen) lyricsReadingAhead = false
+    }
 
     LaunchedEffect(isPlaying, isPlayerMode) {
         if (isPlaying && isPlayerMode) {
@@ -599,13 +617,24 @@ fun MornyeNowPlaying(
     val isEpisode = currentSong?.song?.isEpisode == true
     val isFavorite = if (isEpisode) currentSong?.song?.inLibrary != null else currentSong?.song?.liked == true
 
-    val audioInfo = remember(currentFormat) {
-        currentFormat?.let {
-            val codec = it.mimeType.substringAfter("/").substringBefore(";").uppercase()
-            val kbps = if (it.bitrate > 0) "${it.bitrate / 1000} kbps" else null
-            val khz = it.sampleRate?.let { sr -> "${sr / 1000.0} kHz" } ?: "44.1 kHz"
-            listOfNotNull(codec, kbps, khz).joinToString("  •  ")
-        } ?: "FLAC  •  16-bit  •  44.1 kHz"
+    val losslessLabel = remember(currentFormat) {
+        val mime = currentFormat?.mimeType?.lowercase().orEmpty()
+        val codecs = currentFormat?.codecs?.lowercase().orEmpty()
+        val isLossless =
+            mime.contains("flac") ||
+                mime.contains("alac") ||
+                mime.contains("wav") ||
+                mime.contains("aiff") ||
+                mime.contains("pcm") ||
+                codecs.contains("flac") ||
+                codecs.contains("alac")
+        if (!isLossless) {
+            null
+        } else if ((currentFormat?.sampleRate ?: 0) > 48_000) {
+            "Hi-Res Lossless"
+        } else {
+            "Lossless"
+        }
     }
 
     val lyricsOffset = currentSong?.song?.lyricsOffset ?: 0
@@ -627,6 +656,11 @@ fun MornyeNowPlaying(
         animationSpec = PlayerSheetMotion.CoverMorphSpring,
         label = "coverTransition",
     )
+    var portraitBodyTopPx by remember { mutableFloatStateOf(-1f) }
+    var fullHeroCenterY by remember { mutableFloatStateOf(-1f) }
+    var framedHeroCenterY by remember { mutableFloatStateOf(-1f) }
+    var compactThumbCenterX by remember { mutableFloatStateOf(-1f) }
+    var compactThumbCenterY by remember { mutableFloatStateOf(-1f) }
 
     // Smooth animation progress for 3-dots menu popover and background blur
     val menuAnimProgress by animateFloatAsState(
@@ -674,6 +708,7 @@ fun MornyeNowPlaying(
         modifier = modifier.fillMaxSize(),
     ) {
         val screenMaxHeight = maxHeight
+        val screenMaxWidth = maxWidth
         val isLandscapeLayout = maxWidth > maxHeight
         Box(
             modifier = Modifier
@@ -698,92 +733,218 @@ fun MornyeNowPlaying(
         )
 
         // ── Layer 2: Background according to PlayerBackgroundStyleKey ──
-        if (playerBackground == PlayerBackgroundStyle.BLUR) {
-            val prevBmp = previousBlurredBitmap
-            val currBmp = currentBlurredBitmap
+        val bgFadeModifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                val p = if (morphToMiniPlayer) state.progress.coerceIn(0f, 1f) else 1f
+                alpha = if (!morphToMiniPlayer) {
+                    1f
+                } else if (state.isClosingOrCollapsed) {
+                    smoothstep(0.45f, 0.96f, p)
+                } else {
+                    smoothstep(0.05f, 0.85f, p)
+                }
+            }
 
-            if (prevBmp != null && !prevBmp.isRecycled) {
-                Image(
-                    bitmap = prevBmp.asImageBitmap(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .scale(1.05f)
-                        .graphicsLayer {
-                            val p = if (morphToMiniPlayer) state.progress.coerceIn(0f, 1f) else 1f
-                            alpha = if (!morphToMiniPlayer) {
-                                1f
-                            } else if (state.isClosingOrCollapsed) {
-                                smoothstep(0.45f, 0.96f, p)
-                            } else {
-                                smoothstep(0.06f, 0.78f, p)
-                            }
-                        },
+        when (playerBackground) {
+            PlayerBackgroundStyle.DEFAULT -> {
+                Box(
+                    modifier = bgFadeModifier.background(Color(0xFF111116)),
                 )
             }
-            if (currBmp != null && !currBmp.isRecycled) {
-                Image(
-                    bitmap = currBmp.asImageBitmap(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .scale(1.05f)
-                        .graphicsLayer {
-                            val p = if (morphToMiniPlayer) state.progress.coerceIn(0f, 1f) else 1f
-                            val bgFade = if (!morphToMiniPlayer) {
-                                1f
-                            } else if (state.isClosingOrCollapsed) {
-                                smoothstep(0.45f, 0.96f, p)
-                            } else {
-                                smoothstep(0.05f, 0.85f, p)
-                            }
-                            alpha = bgFade * if (prevBmp != null) crossfadeAnim.value else 1f
-                        },
+
+            PlayerBackgroundStyle.COLOR -> {
+                val topTint = androidx.compose.ui.graphics.lerp(Color(0xFF121318), artworkAccent, 0.46f)
+                val bottomTint = androidx.compose.ui.graphics.lerp(Color(0xFF0B0C10), artworkAccent, 0.24f)
+                Box(
+                    modifier = bgFadeModifier.background(
+                        Brush.verticalGradient(
+                            0.0f to topTint,
+                            0.65f to bottomTint,
+                            1.0f to Color(0xFF0A0A0E),
+                        ),
+                    ),
                 )
             }
-            // Dark contrast overlay
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val p = if (morphToMiniPlayer) state.progress.coerceIn(0f, 1f) else 1f
-                        alpha = if (!morphToMiniPlayer) {
-                            1f
-                        } else if (state.isClosingOrCollapsed) {
-                            smoothstep(0.45f, 0.96f, p)
+
+            PlayerBackgroundStyle.TRANSPARENT,
+            PlayerBackgroundStyle.BLUR -> {
+                val isTransparentTheme = playerBackground == PlayerBackgroundStyle.TRANSPARENT
+                val prevBmp = previousBlurredBitmap
+                val currBmp = currentBlurredBitmap
+
+                if (prevBmp != null && !prevBmp.isRecycled) {
+                    Image(
+                        bitmap = prevBmp.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .scale(if (isTransparentTheme) 1.12f else 1.05f)
+                            .graphicsLayer {
+                                val p = if (morphToMiniPlayer) state.progress.coerceIn(0f, 1f) else 1f
+                                alpha = if (!morphToMiniPlayer) {
+                                    1f
+                                } else if (state.isClosingOrCollapsed) {
+                                    smoothstep(0.45f, 0.96f, p)
+                                } else {
+                                    smoothstep(0.06f, 0.78f, p)
+                                }
+                            },
+                    )
+                }
+                if (currBmp != null && !currBmp.isRecycled) {
+                    Image(
+                        bitmap = currBmp.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .scale(if (isTransparentTheme) 1.12f else 1.05f)
+                            .graphicsLayer {
+                                val p = if (morphToMiniPlayer) state.progress.coerceIn(0f, 1f) else 1f
+                                val bgFade = if (!morphToMiniPlayer) {
+                                    1f
+                                } else if (state.isClosingOrCollapsed) {
+                                    smoothstep(0.45f, 0.96f, p)
+                                } else {
+                                    smoothstep(0.05f, 0.85f, p)
+                                }
+                                alpha = bgFade * if (prevBmp != null) crossfadeAnim.value else 1f
+                            },
+                    )
+                }
+                // Contrast / translucent veil overlay
+                Box(
+                    modifier = bgFadeModifier.background(
+                        if (isTransparentTheme) {
+                            Brush.verticalGradient(
+                                0.0f to Color(0xFF0D0D12).copy(alpha = 0.50f),
+                                0.55f to Color(0xFF0A0A0F).copy(alpha = 0.66f),
+                                1.0f to Color(0xFF07070A).copy(alpha = 0.78f),
+                            )
                         } else {
-                            smoothstep(0.05f, 0.85f, p)
-                        }
-                    }
-                    .background(Color.Black.copy(alpha = 0.40f)),
-            )
-        } else if (playerBackground == PlayerBackgroundStyle.GRADIENT) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val p = if (morphToMiniPlayer) state.progress.coerceIn(0f, 1f) else 1f
-                        alpha = if (!morphToMiniPlayer) {
-                            1f
-                        } else if (state.isClosingOrCollapsed) {
-                            smoothstep(0.45f, 0.96f, p)
-                        } else {
-                            smoothstep(0.05f, 0.85f, p)
-                        }
-                    }
-                    .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.Black.copy(alpha = 0.40f),
+                                1.0f to Color.Black.copy(alpha = 0.40f),
+                            )
+                        },
+                    ),
+                )
+                if (isTransparentTheme) {
+                    Box(
+                        modifier = bgFadeModifier.background(
+                            Brush.linearGradient(
+                                0.0f to Color.White.copy(alpha = 0.09f),
+                                0.45f to Color.Transparent,
+                                1.0f to artworkAccent.copy(alpha = 0.08f),
+                            ),
+                        ),
+                    )
+                }
+            }
+
+            PlayerBackgroundStyle.GRADIENT -> {
+                Box(
+                    modifier = bgFadeModifier.background(
                         Brush.verticalGradient(
                             0.0f to artworkAccent.copy(alpha = 0.85f),
                             0.45f to artworkSecondary.copy(alpha = 0.70f),
                             1.0f to Color.Black,
                         ),
                     ),
-            )
+                )
+            }
+
+            PlayerBackgroundStyle.GLOW -> {
+                val glowBase = androidx.compose.ui.graphics.lerp(Color(0xFF0C0E14), artworkAccent, 0.16f)
+                Canvas(modifier = bgFadeModifier) {
+                    drawRect(color = glowBase)
+                    val phase = artworkPulse.value
+                    val topOrbCenter = Offset(
+                        x = size.width * (0.30f + phase * 0.28f),
+                        y = size.height * (0.24f + sin(phase * Math.PI.toFloat()) * 0.04f),
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                artworkAccent.copy(alpha = 0.62f),
+                                artworkAccent.copy(alpha = 0.24f),
+                                Color.Transparent,
+                            ),
+                            center = topOrbCenter,
+                            radius = size.maxDimension * 0.58f,
+                        ),
+                        radius = size.maxDimension * 0.58f,
+                        center = topOrbCenter,
+                    )
+                    val bottomOrbCenter = Offset(
+                        x = size.width * (0.76f - phase * 0.26f),
+                        y = size.height * 0.72f,
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                artworkSecondary.copy(alpha = 0.52f),
+                                artworkSecondary.copy(alpha = 0.16f),
+                                Color.Transparent,
+                            ),
+                            center = bottomOrbCenter,
+                            radius = size.maxDimension * 0.56f,
+                        ),
+                        radius = size.maxDimension * 0.56f,
+                        center = bottomOrbCenter,
+                    )
+                }
+            }
+
+            PlayerBackgroundStyle.MESH -> {
+                val meshMid = MaterialTheme.colorScheme.secondary
+                val meshBase = androidx.compose.ui.graphics.lerp(Color(0xFF0D0D12), artworkAccent, 0.18f)
+                Canvas(modifier = bgFadeModifier) {
+                    drawRect(color = meshBase)
+                    val phase = artworkPulse.value
+                    val angle = phase * Math.PI.toFloat()
+                    val nodes = listOf(
+                        Triple(
+                            Offset(size.width * (0.18f + 0.14f * sin(angle)), size.height * 0.18f),
+                            artworkAccent.copy(alpha = 0.68f),
+                            size.maxDimension * 0.58f,
+                        ),
+                        Triple(
+                            Offset(size.width * (0.86f - 0.12f * sin(angle)), size.height * 0.30f),
+                            artworkSecondary.copy(alpha = 0.60f),
+                            size.maxDimension * 0.54f,
+                        ),
+                        Triple(
+                            Offset(size.width * (0.24f + 0.10f * sin(angle)), size.height * 0.78f),
+                            meshMid.copy(alpha = 0.54f),
+                            size.maxDimension * 0.56f,
+                        ),
+                        Triple(
+                            Offset(size.width * (0.80f - 0.14f * sin(angle)), size.height * 0.86f),
+                            artworkAccent.copy(alpha = 0.45f),
+                            size.maxDimension * 0.50f,
+                        ),
+                    )
+                    nodes.forEach { (center, color, radius) ->
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(color, color.copy(alpha = color.alpha * 0.35f), Color.Transparent),
+                                center = center,
+                                radius = radius,
+                            ),
+                            radius = radius,
+                            center = center,
+                        )
+                    }
+                    // Soft dark scrim to keep white controls crisp on bright album palettes
+                    drawRect(color = Color.Black.copy(alpha = 0.24f))
+                }
+            }
         }
 
-        if (playerBackground != PlayerBackgroundStyle.DEFAULT) {
+        if (playerBackground == PlayerBackgroundStyle.BLUR || playerBackground == PlayerBackgroundStyle.GRADIENT) {
             Canvas(
                 Modifier
                     .fillMaxSize()
@@ -819,97 +980,229 @@ fun MornyeNowPlaying(
             }
         }
 
-        // ── Layer 3: Hero Banner (portrait morphs between 40.dp Mini Player thumbnail and full-bleed hero) ──
+        // ── Layer 3: Hero Banner / Framed Artwork (portrait morphs between Mini Player thumbnail, full Hero, and 54.dp Compact Lyrics/Queue thumbnail) ──
+        val liquidNavState = LocalLiquidNavState.current
+        val reducedMotion = rememberReducedMotion()
+        val playPauseArtworkScale by animateFloatAsState(
+            targetValue = if (isPlaying || reducedMotion) 1f else 0.87f,
+            animationSpec = spring(dampingRatio = 0.78f, stiffness = 340f),
+            label = "appleArtworkPlayScale",
+        )
         if (!isLandscapeLayout && mediaMetadata?.thumbnailUrl != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .fillMaxHeight(0.58f)
-                    .graphicsLayer {
-                        val p = state.progress.coerceIn(0f, 1f)
-                        val collapseProgress = 1f - p
-                        val expandedWeight = p
-                        val breath = artworkPulse.value * 0.042f
-                        val startScale = 1f - (transitionProgress * 0.10f * expandedWeight) + (breath * expandedWeight)
-                        val targetScale = 40.dp.toPx() / size.minDimension
-                        val scaleFraction = p * (0.36f + 0.64f * p)
-                        val collapseScale = targetScale + (1f - targetScale) * scaleFraction
-                        val s = startScale * collapseScale
-                        scaleX = s
-                        scaleY = s
-
-                        val targetCenterX = miniPlayerHorizontalPadding.toPx() + 28.dp.toPx()
-                        val targetCenterY = screenMaxHeight.toPx() - miniPlayerBottomMargin.toPx() - miniPlayerHeight.toPx() / 2f
-                        val pathProgress = if (state.isClosingOrCollapsed) {
-                            collapseProgress
-                        } else {
-                            1f - smoothstep(0.0f, 0.95f, p)
-                        }
-                        val kenBurnsX = sin(artworkPulse.value * Math.PI.toFloat()) * 4.dp.toPx() * expandedWeight
-                        translationX = kenBurnsX + (targetCenterX - size.width / 2f) * pathProgress
-                        translationY = ((-transitionProgress * 90.dp.toPx()) + ((artworkPulse.value - 0.5f) * 7.dp.toPx())) * expandedWeight +
-                            (targetCenterY - size.height / 2f) * pathProgress
-
-                        val morphFade = if (state.isClosingOrCollapsed) {
-                            (p / 0.12f).coerceIn(0f, 1f)
-                        } else {
-                            (p / 0.04f).coerceIn(0f, 1f)
-                        }
-                        // Reveal morphing cover during collapse even when exiting from Lyrics or Queue mode
-                        val collapseReveal = if (collapseProgress > 0.01f) {
-                            smoothstep(0.02f, 0.22f, collapseProgress)
-                        } else 0f
-                        val baseAlpha = maxOf((1f - transitionProgress * 1.35f).coerceIn(0f, 1f), collapseReveal)
-                        alpha = baseAlpha * morphFade
-                        if (collapseProgress > 0.001f) {
-                            val cropProgress = 1f - smoothstep(0.0f, 0.72f, p)
-                            val cornerMix = smoothstep(0.0f, 0.85f, collapseProgress)
-                            val unscaledCorner = (10.dp.toPx() * cornerMix) / s.coerceAtLeast(0.05f)
-                            shape = MorphArtworkShape(cropProgress = cropProgress, cornerRadiusPx = unscaledCorner)
-                            clip = true
-                        } else {
-                            clip = false
-                        }
-                        compositingStrategy = CompositingStrategy.Offscreen
-                    }
-                    .drawWithContent {
-                        drawContent()
-                        val cp = (1f - state.progress.coerceIn(0f, 1f)).coerceIn(0f, 1f)
-                        if (cp <= 0.001f) {
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    colorStops = smootherstepStops,
-                                    startY = 0f,
-                                    endY = size.height,
-                                ),
-                                blendMode = BlendMode.DstIn,
-                            )
-                        } else if (cp < 0.35f) {
-                            val feather = (1f - cp / 0.35f).coerceIn(0f, 1f)
-                            val fadedStops = Array(smootherstepStops.size) { idx ->
-                                val stop = smootherstepStops[idx]
-                                val a = 1f + (stop.second.alpha - 1f) * feather
-                                stop.first to Color.White.copy(alpha = a)
+            if (artworkStyle == ArtworkStyle.FULL) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight(0.58f)
+                        .onGloballyPositioned { coords ->
+                            if (transitionProgress < 0.01f && state.progress > 0.99f && coords.size.height > 0) {
+                                fullHeroCenterY = coords.positionInRoot().y + coords.size.height / 2f
                             }
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    colorStops = fadedStops,
-                                    startY = 0f,
-                                    endY = size.height,
-                                ),
-                                blendMode = BlendMode.DstIn,
+                        }
+                        .graphicsLayer {
+                            val p = state.progress.coerceIn(0f, 1f)
+                            // Normalize morph progress so artwork reaches 100% exact MiniPlayer position/size at p == 0.02f before handoff.
+                            val mp = ((p - 0.02f) / 0.98f).coerceIn(0f, 1f)
+                            val tp = transitionProgress.coerceIn(0f, 1f)
+                            val collapseProgress = 1f - mp
+                            val expandedWeight = mp
+                            val breath = artworkPulse.value * 0.042f * (1f - tp)
+                            val fullPlayFactor = 1f + ((playPauseArtworkScale - 1f) * 0.30f) * expandedWeight * (1f - tp)
+                            val compactScale = 54.dp.toPx() / size.minDimension.coerceAtLeast(1f)
+                            val heroScale = (1f + (breath * expandedWeight)) * fullPlayFactor
+                            val startScale = heroScale + (compactScale - heroScale) * tp
+                            val measuredArtSizePx = liquidNavState?.miniArtSizePx ?: 0f
+                            val targetArtPx = if (measuredArtSizePx > 0f) measuredArtSizePx else 40.dp.toPx()
+                            val targetScale = targetArtPx / size.minDimension.coerceAtLeast(1f)
+                            val s = targetScale + (startScale - targetScale) * mp
+                            scaleX = s
+                            scaleY = s
+
+                            val measuredX = liquidNavState?.miniArtCenterX ?: 0f
+                            val measuredY = liquidNavState?.miniArtCenterY ?: 0f
+                            val targetCenterX = if (measuredX > 0f) measuredX else miniPlayerHorizontalPadding.toPx() + 28.dp.toPx()
+                            val targetCenterY = if (measuredY > 0f) measuredY else screenMaxHeight.toPx() - miniPlayerBottomMargin.toPx() - miniPlayerHeight.toPx() / 2f
+                            val pathProgress = collapseProgress
+                            val fallbackCompactX = if (layoutDirection == LayoutDirection.Rtl) {
+                                size.width - 47.dp.toPx()
+                            } else {
+                                47.dp.toPx()
+                            }
+                            val destX = if (compactThumbCenterX > 0f) compactThumbCenterX else fallbackCompactX
+                            val destY = if (compactThumbCenterY > 0f) {
+                                compactThumbCenterY
+                            } else {
+                                (if (portraitBodyTopPx > 0f) portraitBodyTopPx else 78.dp.toPx()) + 35.dp.toPx()
+                            }
+                            val restY = if (fullHeroCenterY > 0f) fullHeroCenterY else size.height / 2f
+                            val kenBurnsX = sin(artworkPulse.value * Math.PI.toFloat()) * 4.dp.toPx() * expandedWeight * (1f - tp)
+                            val expandedX = kenBurnsX + (destX - size.width / 2f) * tp
+                            val expandedY = ((artworkPulse.value - 0.5f) * 7.dp.toPx() * expandedWeight * (1f - tp)) +
+                                (destY - restY) * tp
+
+                            translationX = expandedX * (1f - pathProgress) + (targetCenterX - size.width / 2f) * pathProgress
+                            translationY = expandedY * (1f - pathProgress) + (targetCenterY - restY) * pathProgress
+
+                            // Atomic handoff at p <= 0.02f matching MiniPlayerContent.hideArtwork when cover is already 100% aligned.
+                            val morphFade = if (p > 0.02f) 1f else 0f
+                            val collapseReveal = if (collapseProgress > 0.01f) {
+                                smoothstep(0.02f, 0.22f, collapseProgress)
+                            } else 0f
+                            // Atomic handoff at tp >= 0.995f so two covers NEVER overlap/ghost
+                            val lyricsHandoffAlpha = if (tp < 0.995f) 1f else 0f
+                            val baseAlpha = maxOf(lyricsHandoffAlpha, collapseReveal)
+                            alpha = baseAlpha * morphFade
+                            if (collapseProgress > 0.001f || tp > 0.001f) {
+                                val cropProgress = maxOf(
+                                    1f - smoothstep(0.0f, 0.72f, mp),
+                                    smoothstep(0.0f, 0.55f, tp),
+                                )
+                                val cornerDp = (12.dp * smoothstep(0.0f, 0.65f, tp)) +
+                                    (10.dp * smoothstep(0.0f, 0.85f, collapseProgress) * (1f - tp))
+                                val unscaledCorner = cornerDp.toPx() / s.coerceAtLeast(0.05f)
+                                shape = MorphArtworkShape(cropProgress = cropProgress, cornerRadiusPx = unscaledCorner)
+                                clip = true
+                            } else {
+                                clip = false
+                            }
+                            compositingStrategy = CompositingStrategy.Offscreen
+                        }
+                        .drawWithContent {
+                            drawContent()
+                            val cp = (1f - state.progress.coerceIn(0f, 1f)).coerceIn(0f, 1f)
+                            val tp = transitionProgress.coerceIn(0f, 1f)
+                            val morphOut = maxOf(cp, tp)
+                            if (morphOut <= 0.001f) {
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        colorStops = smootherstepStops,
+                                        startY = 0f,
+                                        endY = size.height,
+                                    ),
+                                    blendMode = BlendMode.DstIn,
+                                )
+                            } else if (morphOut < 0.35f) {
+                                val feather = (1f - morphOut / 0.35f).coerceIn(0f, 1f)
+                                val fadedStops = Array(smootherstepStops.size) { idx ->
+                                    val stop = smootherstepStops[idx]
+                                    val a = 1f + (stop.second.alpha - 1f) * feather
+                                    stop.first to Color.White.copy(alpha = a)
+                                }
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        colorStops = fadedStops,
+                                        startY = 0f,
+                                        endY = size.height,
+                                    ),
+                                    blendMode = BlendMode.DstIn,
+                                )
+                            }
+                        },
+                ) {
+                    if (!hidePlayerThumbnail) {
+                        SwipeableArtworkImage(
+                            coverImageRequest = coverImageRequest,
+                            title = title,
+                            mediaId = mediaMetadata?.id,
+                            playerConnection = playerConnection,
+                            swipeEnabled = swipeThumbnail && isPlayerMode,
+                            artworkStyle = ArtworkStyle.FULL,
+                        )
+                    }
+                }
+            } else {
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight(0.54f)
+                        .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top))
+                        .padding(top = 56.dp, bottom = 12.dp, start = 28.dp, end = 28.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val artSize = minOf(maxWidth, maxHeight, 320.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(artSize)
+                            .onGloballyPositioned { coords ->
+                                if (transitionProgress < 0.01f && state.progress > 0.99f && coords.size.height > 0) {
+                                    framedHeroCenterY = coords.positionInRoot().y + coords.size.height / 2f
+                                }
+                            }
+                            .graphicsLayer {
+                                val p = state.progress.coerceIn(0f, 1f)
+                                val mp = ((p - 0.02f) / 0.98f).coerceIn(0f, 1f)
+                                val tp = transitionProgress.coerceIn(0f, 1f)
+                                val collapseProgress = 1f - mp
+                                val expandedWeight = mp
+                                val breath = artworkPulse.value * 0.032f * (1f - tp)
+                                val playFactor = 1f + (playPauseArtworkScale - 1f) * expandedWeight * (1f - tp)
+                                val compactScale = 54.dp.toPx() / size.minDimension.coerceAtLeast(1f)
+                                val heroScale = (1f + (breath * expandedWeight)) * playFactor
+                                val startScale = heroScale + (compactScale - heroScale) * tp
+                                val measuredArtSizePx = liquidNavState?.miniArtSizePx ?: 0f
+                                val targetArtPx = if (measuredArtSizePx > 0f) measuredArtSizePx else 40.dp.toPx()
+                                val targetScale = targetArtPx / size.minDimension.coerceAtLeast(1f)
+                                val s = targetScale + (startScale - targetScale) * mp
+                                scaleX = s
+                                scaleY = s
+
+                                val measuredX = liquidNavState?.miniArtCenterX ?: 0f
+                                val measuredY = liquidNavState?.miniArtCenterY ?: 0f
+                                val targetCenterX = if (measuredX > 0f) measuredX else miniPlayerHorizontalPadding.toPx() + 28.dp.toPx()
+                                val targetCenterY = if (measuredY > 0f) measuredY else screenMaxHeight.toPx() - miniPlayerBottomMargin.toPx() - miniPlayerHeight.toPx() / 2f
+                                val pathProgress = collapseProgress
+                                val screenW = screenMaxWidth.toPx()
+                                val restCenterY = if (framedHeroCenterY > 0f) framedHeroCenterY else screenMaxHeight.toPx() * 0.30f
+                                val fallbackCompactX = if (layoutDirection == LayoutDirection.Rtl) {
+                                    screenW - 47.dp.toPx()
+                                } else {
+                                    47.dp.toPx()
+                                }
+                                val destX = if (compactThumbCenterX > 0f) compactThumbCenterX else fallbackCompactX
+                                val destY = if (compactThumbCenterY > 0f) {
+                                    compactThumbCenterY
+                                } else {
+                                    (if (portraitBodyTopPx > 0f) portraitBodyTopPx else 78.dp.toPx()) + 35.dp.toPx()
+                                }
+
+                                val expandedX = (destX - screenW / 2f) * tp
+                                val expandedY = ((artworkPulse.value - 0.5f) * 5.dp.toPx() * expandedWeight * (1f - tp)) +
+                                    (destY - restCenterY) * tp
+
+                                translationX = expandedX * (1f - pathProgress) + (targetCenterX - screenW / 2f) * pathProgress
+                                translationY = expandedY * (1f - pathProgress) + (targetCenterY - restCenterY) * pathProgress
+
+                                // Atomic handoff at p <= 0.02f matching MiniPlayerContent.hideArtwork when cover is already 100% aligned.
+                                val morphFade = if (p > 0.02f) 1f else 0f
+                                val collapseReveal = if (collapseProgress > 0.01f) {
+                                    smoothstep(0.02f, 0.22f, collapseProgress)
+                                } else 0f
+                                // Atomic handoff at tp >= 0.995f so two covers NEVER overlap/ghost
+                                val lyricsHandoffAlpha = if (tp < 0.995f) 1f else 0f
+                                val baseAlpha = maxOf(lyricsHandoffAlpha, collapseReveal)
+                                alpha = baseAlpha * morphFade
+                                if (collapseProgress > 0.001f) {
+                                    val cornerDp = 10.dp + (24.dp - 10.dp) * mp
+                                    shape = RoundedCornerShape(cornerDp.toPx() / s.coerceAtLeast(0.05f))
+                                    clip = true
+                                } else {
+                                    clip = false
+                                }
+                            },
+                    ) {
+                        if (!hidePlayerThumbnail) {
+                            SwipeableArtworkImage(
+                                coverImageRequest = coverImageRequest,
+                                title = title,
+                                mediaId = mediaMetadata?.id,
+                                playerConnection = playerConnection,
+                                swipeEnabled = swipeThumbnail && isPlayerMode,
+                                artworkStyle = artworkStyle,
+                                cornerRadius = 24.dp,
+                                shadowScale = ((1f - transitionProgress) * state.progress.coerceIn(0f, 1f)).coerceIn(0f, 1f),
                             )
                         }
-                    },
-            ) {
-                if (!hidePlayerThumbnail) {
-                    SwipeableArtworkImage(
-                        coverImageRequest = coverImageRequest,
-                        title = title,
-                        mediaId = mediaMetadata?.id,
-                        playerConnection = playerConnection,
-                        swipeEnabled = swipeThumbnail && isPlayerMode,
-                    )
+                    }
                 }
             }
         }
@@ -973,7 +1266,7 @@ fun MornyeNowPlaying(
                     positionMs = positionMs,
                     durationMs = durationMs,
                     isPlaying = isPlaying,
-                    audioInfo = audioInfo,
+                    losslessLabel = losslessLabel,
                     controlsEnabled = (compact || mode != NowPlayingMode.LYRICS || lyricsAutoHide.controlsOpen) && !state.isClosingOrCollapsed,
                     onScrubbingChanged = { isScrubbing = it },
                     onVolumeDraggingChanged = { isVolumeDragging = it },
@@ -1014,13 +1307,29 @@ fun MornyeNowPlaying(
                         ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val compactThumbShape = if (artworkStyle == ArtworkStyle.FULL) {
+                        RoundedCornerShape(if (compact) 10.dp else 12.dp)
+                    } else {
+                        artworkShapeFor(artworkStyle, defaultCornerRadius = if (compact) 10.dp else 12.dp)
+                    }
                     AsyncImage(
                         model = coverImageRequest,
                         contentDescription = title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .size(if (compact) 44.dp else 54.dp)
-                            .clip(RoundedCornerShape(if (compact) 10.dp else 12.dp)),
+                            .onGloballyPositioned { coords ->
+                                if (!compact && coords.size.width > 0) {
+                                    val pos = coords.positionInRoot()
+                                    compactThumbCenterX = pos.x + coords.size.width / 2f
+                                    compactThumbCenterY = pos.y + coords.size.height / 2f
+                                }
+                            }
+                            .graphicsLayer {
+                                // Atomic handoff at tp >= 0.995f so two covers NEVER overlap or ghost
+                                alpha = if (compact || transitionProgress >= 0.995f) 1f else 0f
+                            }
+                            .clip(compactThumbShape),
                     )
                     Spacer(modifier = Modifier.width(if (compact) 10.dp else 12.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -1150,6 +1459,13 @@ fun MornyeNowPlaying(
                                 onScrollUp = {
                                     if (!compact && !isSelectingLyricsForShare) lyricsAutoHide.reveal()
                                 },
+                                onScrollDown = {
+                                    if (!compact && !isSelectingLyricsForShare) {
+                                        lyricsReadingAhead = true
+                                        lyricsAutoHide.conceal()
+                                    }
+                                },
+                                showFloatingActions = compact || isSelectingLyricsForShare || !lyricsReadingAhead,
                                 onTranslateClick = {
                                     if (isTranslating) return@SyncedLyricsView
                                     if (!compact && lyricsAutoHide.controlsOpen) lyricsAutoHide.userInteracted()
@@ -1531,10 +1847,9 @@ fun MornyeNowPlaying(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 val artSize = minOf(maxWidth * 0.88f, maxHeight * 0.92f, 320.dp)
+                                val landscapeStyle = if (artworkStyle == ArtworkStyle.FULL) ArtworkStyle.DEFAULT else artworkStyle
                                 Box(
-                                    modifier = Modifier
-                                        .size(artSize)
-                                        .clip(RoundedCornerShape(22.dp)),
+                                    modifier = Modifier.size(artSize),
                                 ) {
                                     SwipeableArtworkImage(
                                         coverImageRequest = coverImageRequest,
@@ -1542,6 +1857,8 @@ fun MornyeNowPlaying(
                                         mediaId = mediaMetadata?.id,
                                         playerConnection = playerConnection,
                                         swipeEnabled = swipeThumbnail && isPlayerMode,
+                                        artworkStyle = landscapeStyle,
+                                        cornerRadius = 22.dp,
                                     )
                                 }
                             }
@@ -1571,6 +1888,10 @@ fun MornyeNowPlaying(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
+                        .onGloballyPositioned { coords ->
+                            val y = coords.positionInRoot().y
+                            if (y > 0f) portraitBodyTopPx = y
+                        }
                         .then(
                             if (!isPlayerMode) {
                                 // Absorb vertical drags in Lyrics/Queue body so only the top "Playing from" header can dismiss Now Playing
@@ -1587,15 +1908,18 @@ fun MornyeNowPlaying(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
-                                    translationY = (1f - transitionProgress) * 260.dp.toPx()
-                                    alpha = ((transitionProgress - 0.15f) * 1.20f).coerceIn(0f, 1f)
+                                    // Keep header stationary vertically so the morphing cover lands on an exact fixed target
+                                    alpha = ((transitionProgress - 0.12f) * 1.25f).coerceIn(0f, 1f)
                                 },
                         ) {
                             renderCompactHeader(false)
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .weight(1f),
+                                    .weight(1f)
+                                    .graphicsLayer {
+                                        translationY = (1f - transitionProgress) * 40.dp.toPx()
+                                    },
                             ) {
                                 renderLyricsAndQueueBody(false)
                             }
@@ -1753,6 +2077,10 @@ fun MornyeNowPlaying(
                             "sleep" -> {
                                 showSleepTimerDialog = true
                             }
+                            "equalizer" -> {
+                                navController.navigate("equalizer")
+                                state.collapseSoft()
+                            }
                             "keep_screen_on" -> {
                                 keepScreenOn = !keepScreenOn
                             }
@@ -1888,13 +2216,30 @@ private fun SwipeableArtworkImage(
     mediaId: String?,
     playerConnection: PlayerConnection,
     swipeEnabled: Boolean,
+    artworkStyle: ArtworkStyle = ArtworkStyle.FULL,
+    cornerRadius: Dp = 24.dp,
+    shadowScale: Float = 1f,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
     val layoutDirection = LocalLayoutDirection.current
     val coverSwipeOffsetX = remember { Animatable(0f) }
     var heroWidthPx by remember { mutableFloatStateOf(1080f) }
+
+    val cardShape = remember(artworkStyle, cornerRadius) {
+        artworkShapeFor(artworkStyle, defaultCornerRadius = cornerRadius)
+    }
+    val gapPx = with(density) {
+        when (artworkStyle) {
+            ArtworkStyle.FULL -> 0.dp.toPx()
+            ArtworkStyle.DEFAULT -> 28.dp.toPx()
+            ArtworkStyle.CIRCLE -> 36.dp.toPx()
+            ArtworkStyle.SHAPE -> 32.dp.toPx()
+        }
+    }
+    val stridePx = (heroWidthPx + gapPx).coerceAtLeast(360f)
 
     val queueWindows by playerConnection.queueWindows.collectAsStateWithLifecycle()
     val shuffleModeEnabled by playerConnection.shuffleModeEnabled.collectAsStateWithLifecycle()
@@ -1912,7 +2257,6 @@ private fun SwipeableArtworkImage(
     }
 
     val dragOffset = coverSwipeOffsetX.value
-    val dragFrac = (kotlin.math.abs(dragOffset) / heroWidthPx.coerceAtLeast(360f)).coerceIn(0f, 1f)
     val isSwipingToNext = if (layoutDirection == LayoutDirection.Rtl) dragOffset > 0f else dragOffset < 0f
     val peekCoverUrl = if (isSwipingToNext) nextCoverUrl else prevCoverUrl
 
@@ -1928,12 +2272,48 @@ private fun SwipeableArtworkImage(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val sign = if (dragOffset < 0f) 1f else -1f
-                        translationX = sign * heroWidthPx + dragOffset
-                        val peekScale = 0.94f + dragFrac * 0.06f
-                        scaleX = peekScale
-                        scaleY = peekScale
-                        alpha = 0.55f + dragFrac * 0.45f
+                        val offset = coverSwipeOffsetX.value
+                        val sign = if (offset < 0f) 1f else -1f
+                        val frac = (kotlin.math.abs(offset) / stridePx).coerceIn(0f, 1f)
+                        val incomingFrac = (1f - frac).coerceIn(0f, 1f)
+                        translationX = sign * stridePx + offset
+                        when (artworkStyle) {
+                            ArtworkStyle.FULL -> {
+                                val peekScale = 0.94f + frac * 0.06f
+                                scaleX = peekScale
+                                scaleY = peekScale
+                                alpha = 0.55f + frac * 0.45f
+                            }
+                            ArtworkStyle.DEFAULT -> {
+                                val peekScale = 0.88f + frac * 0.12f
+                                scaleX = peekScale
+                                scaleY = peekScale
+                                rotationZ = sign * incomingFrac * 5.5f
+                                alpha = 0.60f + frac * 0.40f
+                                shape = cardShape
+                                clip = true
+                                shadowElevation = 18.dp.toPx() * frac
+                            }
+                            ArtworkStyle.CIRCLE -> {
+                                val peekScale = 0.84f + frac * 0.16f
+                                scaleX = peekScale
+                                scaleY = peekScale
+                                rotationZ = sign * incomingFrac * 42f
+                                alpha = 0.65f + frac * 0.35f
+                                shape = cardShape
+                                clip = true
+                                shadowElevation = 18.dp.toPx() * frac
+                            }
+                            ArtworkStyle.SHAPE -> {
+                                val peekScale = 0.76f + frac * 0.24f
+                                scaleX = peekScale
+                                scaleY = peekScale
+                                rotationZ = -sign * incomingFrac * 22f
+                                alpha = 0.50f + frac * 0.50f
+                                shape = cardShape
+                                clip = true
+                            }
+                        }
                     },
             )
         }
@@ -1949,43 +2329,77 @@ private fun SwipeableArtworkImage(
                 }
                 .graphicsLayer {
                     val offset = coverSwipeOffsetX.value
-                    val frac = (kotlin.math.abs(offset) / heroWidthPx.coerceAtLeast(360f)).coerceIn(0f, 1f)
+                    val frac = (kotlin.math.abs(offset) / stridePx).coerceIn(0f, 1f)
+                    val signedFrac = (offset / stridePx).coerceIn(-1f, 1f)
                     translationX = offset
-                    val s = 1f - frac * 0.06f
-                    scaleX = s
-                    scaleY = s
-                    alpha = 1f - frac * 0.35f
+                    when (artworkStyle) {
+                        ArtworkStyle.FULL -> {
+                            val s = 1f - frac * 0.06f
+                            scaleX = s
+                            scaleY = s
+                            alpha = 1f - frac * 0.35f
+                        }
+                        ArtworkStyle.DEFAULT -> {
+                            val s = 1f - frac * 0.08f
+                            scaleX = s
+                            scaleY = s
+                            rotationZ = signedFrac * 5.5f
+                            alpha = 1f - frac * 0.32f
+                            shape = cardShape
+                            clip = true
+                            shadowElevation = 18.dp.toPx() * (1f - frac * 0.4f) * shadowScale
+                        }
+                        ArtworkStyle.CIRCLE -> {
+                            val s = 1f - frac * 0.10f
+                            scaleX = s
+                            scaleY = s
+                            rotationZ = signedFrac * 42f
+                            alpha = 1f - frac * 0.30f
+                            shape = cardShape
+                            clip = true
+                            shadowElevation = 18.dp.toPx() * (1f - frac * 0.4f) * shadowScale
+                        }
+                        ArtworkStyle.SHAPE -> {
+                            val s = 1f - frac * 0.18f
+                            scaleX = s
+                            scaleY = s
+                            rotationZ = signedFrac * 24f
+                            alpha = 1f - frac * 0.45f
+                            shape = cardShape
+                            clip = true
+                        }
+                    }
                 }
                 .let { base ->
                     if (swipeEnabled) {
-                        base.pointerInput(layoutDirection, playerConnection, nextCoverUrl, prevCoverUrl) {
+                        base.pointerInput(layoutDirection, playerConnection, nextCoverUrl, prevCoverUrl, stridePx) {
                             detectHorizontalDragGestures(
                                 onDragStart = {
                                     coroutineScope.launch { coverSwipeOffsetX.stop() }
                                 },
                                 onDragEnd = {
-                                    val threshold = (heroWidthPx * 0.22f).coerceIn(95f, 220f)
+                                    val threshold = (heroWidthPx * 0.22f).coerceIn(90f, 210f)
                                     val currentOffset = coverSwipeOffsetX.value
                                     val directed = if (layoutDirection == LayoutDirection.Rtl) -currentOffset else currentOffset
                                     coroutineScope.launch {
                                         if (directed < -threshold && playerConnection.player.hasNextMediaItem()) {
                                             coverSwipeOffsetX.animateTo(
-                                                targetValue = if (layoutDirection == LayoutDirection.Rtl) heroWidthPx else -heroWidthPx,
-                                                animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+                                                targetValue = if (layoutDirection == LayoutDirection.Rtl) stridePx else -stridePx,
+                                                animationSpec = tween(durationMillis = 210, easing = FastOutSlowInEasing),
                                             )
                                             playerConnection.player.seekToNext()
                                             coverSwipeOffsetX.snapTo(0f)
                                         } else if (directed > threshold && playerConnection.player.hasPreviousMediaItem()) {
                                             coverSwipeOffsetX.animateTo(
-                                                targetValue = if (layoutDirection == LayoutDirection.Rtl) -heroWidthPx else heroWidthPx,
-                                                animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing),
+                                                targetValue = if (layoutDirection == LayoutDirection.Rtl) -stridePx else stridePx,
+                                                animationSpec = tween(durationMillis = 210, easing = FastOutSlowInEasing),
                                             )
                                             playerConnection.player.seekToPrevious()
                                             coverSwipeOffsetX.snapTo(0f)
                                         } else {
                                             coverSwipeOffsetX.animateTo(
                                                 targetValue = 0f,
-                                                animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
+                                                animationSpec = spring(dampingRatio = 0.78f, stiffness = 400f),
                                             )
                                         }
                                     }
@@ -1994,15 +2408,14 @@ private fun SwipeableArtworkImage(
                                     coroutineScope.launch {
                                         coverSwipeOffsetX.animateTo(
                                             targetValue = 0f,
-                                            animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
+                                            animationSpec = spring(dampingRatio = 0.78f, stiffness = 400f),
                                         )
                                     }
                                 },
                                 onHorizontalDrag = { _, dragAmount ->
                                     coroutineScope.launch {
-                                        val maxDrag = heroWidthPx.coerceAtLeast(360f)
                                         coverSwipeOffsetX.snapTo(
-                                            (coverSwipeOffsetX.value + dragAmount).coerceIn(-maxDrag, maxDrag)
+                                            (coverSwipeOffsetX.value + dragAmount).coerceIn(-stridePx, stridePx)
                                         )
                                     }
                                 },
@@ -2175,7 +2588,7 @@ private fun BottomControls(
     positionMs: Long,
     durationMs: Long,
     isPlaying: Boolean,
-    audioInfo: String,
+    losslessLabel: String?,
     controlsEnabled: Boolean,
     onScrubbingChanged: (Boolean) -> Unit,
     onVolumeDraggingChanged: (Boolean) -> Unit,
@@ -2252,12 +2665,51 @@ private fun BottomControls(
 
     var dragging by remember { mutableStateOf(false) }
     var dragPosition by remember { mutableFloatStateOf(0f) }
+    var pendingSeekPos by remember { mutableStateOf<Float?>(null) }
 
-    val currentSliderVal = if (dragging) dragPosition else positionMs.toFloat()
+    // Clear pending seek hold once ExoPlayer catches up (or after a short safety timeout)
+    LaunchedEffect(positionMs, pendingSeekPos) {
+        val target = pendingSeekPos ?: return@LaunchedEffect
+        if (kotlin.math.abs(positionMs.toFloat() - target) < 1200f) {
+            pendingSeekPos = null
+        }
+    }
+    LaunchedEffect(pendingSeekPos) {
+        if (pendingSeekPos != null) {
+            delay(750)
+            pendingSeekPos = null
+        }
+    }
+
     val maxRange = durationMs.coerceAtLeast(1L).toFloat()
     val sliderRange = 0f..maxRange
+    val smoothPosition by animateFloatAsState(
+        targetValue = positionMs.toFloat().coerceIn(sliderRange),
+        animationSpec = tween(durationMillis = 120, easing = LinearEasing),
+        label = "smoothSeekPos",
+    )
+    val currentSliderVal = when {
+        dragging -> dragPosition
+        pendingSeekPos != null -> pendingSeekPos!!
+        else -> smoothPosition
+    }.coerceIn(sliderRange)
+
+    val onSliderChange: (Float) -> Unit = {
+        dragging = true
+        pendingSeekPos = null
+        onScrubbingChanged(true)
+        dragPosition = it
+    }
+    val onSliderFinish: () -> Unit = {
+        val target = dragPosition.coerceIn(sliderRange)
+        dragging = false
+        pendingSeekPos = target
+        onScrubbingChanged(false)
+        onSeek(target.toLong())
+    }
+
     val sliderState = remember(sliderRange) { SliderState(value = currentSliderVal, trackRange = sliderRange) }
-    sliderState.value = currentSliderVal.coerceIn(sliderRange)
+    sliderState.value = currentSliderVal
 
     var volumeDragging by remember { mutableStateOf(false) }
     var volumeDragPosition by remember { mutableFloatStateOf(0f) }
@@ -2313,19 +2765,11 @@ private fun BottomControls(
             when (sliderStyle) {
                 SliderStyle.DEFAULT -> {
                     Slider(
-                        value = currentSliderVal.coerceIn(sliderRange),
+                        value = currentSliderVal,
                         valueRange = sliderRange,
                         enabled = controlsEnabled,
-                        onValueChange = {
-                            dragging = true
-                            onScrubbingChanged(true)
-                            dragPosition = it
-                        },
-                        onValueChangeFinished = {
-                            dragging = false
-                            onScrubbingChanged(false)
-                            onSeek(dragPosition.toLong())
-                        },
+                        onValueChange = onSliderChange,
+                        onValueChangeFinished = onSliderFinish,
                         colors = sliderColors,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -2333,38 +2777,22 @@ private fun BottomControls(
                 SliderStyle.WAVY -> {
                     if (squigglySlider) {
                         SquigglySlider(
-                            value = currentSliderVal.coerceIn(sliderRange),
+                            value = currentSliderVal,
                             valueRange = sliderRange,
                             enabled = controlsEnabled,
-                            onValueChange = {
-                                dragging = true
-                                onScrubbingChanged(true)
-                                dragPosition = it
-                            },
-                            onValueChangeFinished = {
-                                dragging = false
-                                onScrubbingChanged(false)
-                                onSeek(dragPosition.toLong())
-                            },
+                            onValueChange = onSliderChange,
+                            onValueChangeFinished = onSliderFinish,
                             colors = sliderColors,
                             isPlaying = isPlaying,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     } else {
                         WavySlider(
-                            value = currentSliderVal.coerceIn(sliderRange),
+                            value = currentSliderVal,
                             valueRange = sliderRange,
                             enabled = controlsEnabled,
-                            onValueChange = {
-                                dragging = true
-                                onScrubbingChanged(true)
-                                dragPosition = it
-                            },
-                            onValueChangeFinished = {
-                                dragging = false
-                                onScrubbingChanged(false)
-                                onSeek(dragPosition.toLong())
-                            },
+                            onValueChange = onSliderChange,
+                            onValueChangeFinished = onSliderFinish,
                             colors = sliderColors,
                             isPlaying = isPlaying,
                             modifier = Modifier.fillMaxWidth(),
@@ -2375,16 +2803,8 @@ private fun BottomControls(
                     Slider(
                         state = sliderState,
                         enabled = controlsEnabled,
-                        onValueChange = {
-                            dragging = true
-                            onScrubbingChanged(true)
-                            dragPosition = it
-                        },
-                        onValueChangeFinished = {
-                            dragging = false
-                            onScrubbingChanged(false)
-                            onSeek(dragPosition.toLong())
-                        },
+                        onValueChange = onSliderChange,
+                        onValueChangeFinished = onSliderFinish,
                         thumb = { Spacer(modifier = Modifier.size(0.dp)) },
                         track = { state ->
                             PlayerSliderTrack(
@@ -2396,6 +2816,21 @@ private fun BottomControls(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
+                SliderStyle.CAPSULE,
+                SliderStyle.LINE,
+                SliderStyle.WAVEFORM,
+                SliderStyle.NEW_BAR -> {
+                    SongfyStyledSlider(
+                        style = sliderStyle,
+                        value = currentSliderVal,
+                        valueRange = sliderRange,
+                        enabled = controlsEnabled,
+                        onValueChange = onSliderChange,
+                        onValueChangeFinished = onSliderFinish,
+                        colors = sliderColors,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         }
 
@@ -2404,9 +2839,38 @@ private fun BottomControls(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val displayPos = if (dragging) dragPosition.toLong() else positionMs
+            val displayPos = when {
+                dragging -> dragPosition.toLong()
+                pendingSeekPos != null -> pendingSeekPos!!.toLong()
+                else -> positionMs
+            }
             Text(formatTime(displayPos), color = Color.White.copy(0.80f), fontSize = if (compact) 11.sp else 12.sp, fontWeight = FontWeight.Medium)
-            Text(audioInfo, color = Color.White.copy(0.65f), fontSize = if (compact) 10.sp else 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (losslessLabel != null) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .border(0.5.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(5.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.graphic_eq),
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.88f),
+                        modifier = Modifier.size(if (compact) 9.dp else 10.dp),
+                    )
+                    Text(
+                        text = losslessLabel,
+                        color = Color.White.copy(alpha = 0.88f),
+                        fontSize = if (compact) 9.sp else 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.2.sp,
+                        maxLines = 1,
+                    )
+                }
+            }
             Text("-" + formatTime((durationMs - displayPos).coerceAtLeast(0L)), color = Color.White.copy(0.80f), fontSize = if (compact) 11.sp else 12.sp, fontWeight = FontWeight.Medium)
         }
 
@@ -2433,6 +2897,7 @@ private fun BottomControls(
             Box(
                 modifier = Modifier
                     .size(skipBoxSize)
+                    .applePressScale(prevInteraction, pressedScale = 0.82f)
                     .clickable(
                         enabled = controlsEnabled,
                         interactionSource = prevInteraction,
@@ -2449,10 +2914,11 @@ private fun BottomControls(
                 )
             }
 
-            // Play / Pause Button (▶ / ❚❚ large solid white icon)
+            // Play / Pause Button (▶ / ❚❚ large solid white icon with Apple spring morph)
             Box(
                 modifier = Modifier
                     .size(playBoxSize)
+                    .applePressScale(playInteraction, pressedScale = 0.84f)
                     .clickable(
                         enabled = controlsEnabled,
                         interactionSource = playInteraction,
@@ -2461,18 +2927,28 @@ private fun BottomControls(
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    painter = painterResource(if (isPlaying) R.drawable.ic_apple_pause else R.drawable.ic_apple_play),
-                    contentDescription = if (isPlaying) "Pause" else "Play",
-                    tint = controlTint,
-                    modifier = Modifier.size(playIconSize),
-                )
+                AnimatedContent(
+                    targetState = isPlaying,
+                    transitionSpec = {
+                        (scaleIn(spring(dampingRatio = 0.78f, stiffness = 500f), initialScale = 0.76f) + fadeIn(tween(110))) togetherWith
+                            (scaleOut(tween(90), targetScale = 0.76f) + fadeOut(tween(90)))
+                    },
+                    label = "applePlayPauseMorph",
+                ) { playing ->
+                    Icon(
+                        painter = painterResource(if (playing) R.drawable.ic_apple_pause else R.drawable.ic_apple_play),
+                        contentDescription = if (playing) "Pause" else "Play",
+                        tint = controlTint,
+                        modifier = Modifier.size(playIconSize),
+                    )
+                }
             }
 
             // Next Button (▶▶ double arrows)
             Box(
                 modifier = Modifier
                     .size(skipBoxSize)
+                    .applePressScale(nextInteraction, pressedScale = 0.82f)
                     .clickable(
                         enabled = controlsEnabled,
                         interactionSource = nextInteraction,
@@ -2553,6 +3029,7 @@ private fun BottomControls(
                 Box(
                     modifier = Modifier
                         .size(modeCircleSize)
+                        .applePressScale(lyricsInteraction, pressedScale = 0.88f)
                         .clip(CircleShape)
                         .background(
                             if (mode == NowPlayingMode.LYRICS) Color.White.copy(alpha = 0.22f)
@@ -2588,6 +3065,7 @@ private fun BottomControls(
                 Box(
                     modifier = Modifier
                         .size(modeCircleSize)
+                        .applePressScale(castInteraction, pressedScale = 0.88f)
                         .clip(CircleShape)
                         .background(
                             if (isCasting || isExternalOutputActive) Color.White.copy(alpha = 0.16f)
@@ -2618,6 +3096,7 @@ private fun BottomControls(
                 Box(
                     modifier = Modifier
                         .size(modeCircleSize)
+                        .applePressScale(queueInteraction, pressedScale = 0.88f)
                         .clip(CircleShape)
                         .background(
                             if (mode == NowPlayingMode.QUEUE) Color.White.copy(alpha = 0.22f)

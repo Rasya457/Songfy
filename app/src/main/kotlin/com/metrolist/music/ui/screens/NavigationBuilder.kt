@@ -72,6 +72,11 @@ import com.metrolist.music.ui.screens.settings.integrations.IntegrationScreen
 import com.metrolist.music.ui.screens.settings.integrations.LastFMSettings
 import com.metrolist.music.ui.screens.settings.integrations.ListenTogetherSettings
 
+import com.metrolist.music.ui.screens.account.AccountCloudScreen
+import com.metrolist.music.ui.screens.account.WelcomeAuthScreen
+import com.metrolist.music.ui.screens.account.YouTubeLoginScreen
+import com.metrolist.music.ui.screens.blend.BlendScreen
+import com.metrolist.music.ui.screens.recap.MonthlyRecapScreen
 import com.metrolist.music.ui.screens.wrapped.WrappedScreen
 import com.metrolist.music.utils.rememberEnumPreference
 import com.metrolist.music.utils.rememberPreference
@@ -432,6 +437,48 @@ fun NavGraphBuilder.navigationBuilder(
 
     composable("wrapped") {
         WrappedScreen()
+    }
+
+    composable("monthly_recap") {
+        MonthlyRecapScreen(navController = navController)
+    }
+
+    composable("blend") {
+        BlendScreen(navController = navController)
+    }
+
+    composable("welcome_auth") {
+        WelcomeAuthScreen(
+            onFinished = {
+                navController.navigate(Screens.Home.route) {
+                    popUpTo("welcome_auth") { inclusive = true }
+                    launchSingleTop = true
+                }
+            },
+            onOpenYouTubeLogin = {
+                navController.navigate("youtube_login")
+            },
+        )
+    }
+
+    composable("account_cloud") {
+        AccountCloudScreen(navController = navController)
+    }
+
+    composable("youtube_login") {
+        YouTubeLoginScreen(
+            navController = navController,
+            onLoginSuccess = {
+                val popped = navController.popBackStack("welcome_auth", inclusive = true)
+                if (popped) {
+                    navController.navigate(Screens.Home.route) {
+                        launchSingleTop = true
+                    }
+                } else {
+                    navController.navigateUp()
+                }
+            },
+        )
     }
 
     composable("equalizer") {

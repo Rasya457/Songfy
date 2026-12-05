@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
+import androidx.metrics.performance.FrameData
 import androidx.metrics.performance.JankStats
 import java.util.Locale
 import java.util.WeakHashMap
@@ -98,7 +99,7 @@ class JankStatsProvider : ContentProvider() {
         private var jankyFrames = 0
         private var windowStart = SystemClock.elapsedRealtime()
 
-        fun record(frame: JankStats.FrameData) {
+        fun record(frame: FrameData) {
             durationsUs.add(frame.frameDurationUiNanos / 1_000)
             if (frame.isJank) jankyFrames++
             val elapsed = SystemClock.elapsedRealtime() - windowStart

@@ -190,6 +190,7 @@ fun AppNavigationBar(
                 }
             }
 
+            val tabLabel = if (screen.route == "library") "Library" else stringResource(screen.titleId)
             NavigationBarItem(
                 selected = isSelected,
                 onClick = {
@@ -202,13 +203,13 @@ fun AppNavigationBar(
                 icon = {
                     Icon(
                         painter = painterResource(id = iconRes),
-                        contentDescription = stringResource(screen.titleId)
+                        contentDescription = tabLabel
                     )
                 },
                 label = if (!slimNav) {
                     {
                         Text(
-                            text = stringResource(screen.titleId),
+                            text = tabLabel,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

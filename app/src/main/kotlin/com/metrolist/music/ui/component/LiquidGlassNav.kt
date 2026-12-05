@@ -155,6 +155,9 @@ class LiquidNavState(
     var minimized by mutableStateOf(false)
         private set
     var hasMiniPlayer by mutableStateOf(false)
+    var miniArtCenterX by mutableFloatStateOf(0f)
+    var miniArtCenterY by mutableFloatStateOf(0f)
+    var miniArtSizePx by mutableFloatStateOf(0f)
 
     fun expand() {
         minimized = false
@@ -370,12 +373,10 @@ fun LiquidGlassBottomBar(
         val glassEnabled = com.songfy.ui.LocalSongfyLiquidGlassEnabled.current
         val pillFill = remember(dark, glassEnabled) {
             when {
-                // Glass on: white tint on dark, dark tint on light — the glass adds the visual depth
                 glassEnabled && dark -> Color.White.copy(alpha = 0.12f)
                 glassEnabled -> Color.Black.copy(alpha = 0.08f)
-                // Glass off: use onSurface tint so the pill reads clearly without glass depth
-                dark -> Color.White.copy(alpha = 0.18f)
-                else -> Color.Black.copy(alpha = 0.12f)
+                dark -> Color(0xFF2A2A32)
+                else -> Color(0xFFE3E3EB)
             }
         }
 
@@ -414,8 +415,8 @@ fun LiquidGlassBottomBar(
                     )
                     .graphicsLayer {
                         val ep = playerExpandProgress().coerceIn(0f, 1f)
-                        alpha = (1f - ep * 2.4f).coerceIn(0f, 1f)
-                        translationY = ep * 20.dp.toPx()
+                        // Keep pill anchored at its exact rest position so morphing Now Playing artwork lands with zero vertical drift.
+                        alpha = (1f - ep * 2.8f).coerceIn(0f, 1f)
                     }
                     .let { base ->
                         if (swipeThumbnail && isBarInteractive) {
@@ -520,6 +521,14 @@ fun LiquidGlassBottomBar(
                         enabled = isBarInteractive,
                         cropAlbumArt = cropAlbumArt,
                         lightForeground = useLightForeground,
+                        hideArtwork = { playerExpandProgress().coerceIn(0f, 1f) > 0.02f },
+                        onArtworkBounds = { cx, cy, sizePx ->
+                            if (sizePx > 0f) {
+                                state.miniArtCenterX = cx
+                                state.miniArtCenterY = cy
+                                state.miniArtSizePx = sizePx
+                            }
+                        },
                         onPlayPause = {
                             playerConnection.togglePlayPause()
                         },
@@ -604,20 +613,32 @@ fun LiquidGlassBottomBar(
                     )
                 }
 
-                // Flat resting pill behind tabs
-                if (n > 0 && pillMotion.isFlat && progress.value < 0.4f) {
+                val restPillSize = {
+                    androidx.compose.ui.geometry.Size(
+                        width = restW.coerceAtLeast(1f),
+                        height = restH.coerceAtLeast(1f),
+                    )
+                }
+
+                // Tab items recorded into tabRowBackdrop only when Liquid Glass is active
+                val glassActive = glassEnabled
+
+                // Flat pill behind tabs: stays visible during travel when Liquid Glass is off
+                // so the indicator slides immediately instead of disappearing until settle.
+                if (n > 0 && (pillMotion.isFlat || !glassActive) && progress.value < 0.4f) {
                     FlatSelectionPill(
                         color = pillFill,
                         modifier = Modifier
-                            .pillPlacement(center = pillCenter, size = pillSize)
+                            .pillPlacement(
+                                center = pillCenter,
+                                size = if (glassActive) pillSize else restPillSize,
+                            )
                             .graphicsLayer {
                                 alpha = (1f - progress.value * 2.5f).coerceIn(0f, 1f)
                             },
                     )
                 }
 
-                // Tab items recorded into tabRowBackdrop only when Liquid Glass is active
-                val glassActive = com.songfy.ui.LocalSongfyLiquidGlassEnabled.current
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -670,7 +691,7 @@ fun LiquidGlassBottomBar(
                 }
 
                 // Lifted travelling GlassSelectionPill above tabs (BitChord style)
-                if (n > 0 && !pillMotion.isFlat && progress.value < 0.4f) {
+                if (n > 0 && glassActive && !pillMotion.isFlat && progress.value < 0.4f) {
                     GlassSelectionPill(
                         motion = pillMotion,
                         fillColor = pillFill,
@@ -757,14 +778,15 @@ private fun NavItem(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
+            val tabLabel = if (screen.route == "library") "Library" else stringResource(screen.titleId)
             SongfyTabIcon(
                 icon = screen.toSongfyIcon(),
                 selected = selected,
-                contentDescription = stringResource(screen.titleId),
+                contentDescription = tabLabel,
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = stringResource(screen.titleId),
+                text = tabLabel,
                 color = color,
                 fontSize = 10.sp,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
@@ -794,6 +816,8 @@ internal fun MiniPlayerContent(
     enabled: Boolean = true,
     cropAlbumArt: Boolean = false,
     lightForeground: Boolean = true,
+    hideArtwork: () -> Boolean = { false },
+    onArtworkBounds: ((centerX: Float, centerY: Float, sizePx: Float) -> Unit)? = null,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     onClick: () -> Unit,
@@ -815,10 +839,23 @@ internal fun MiniPlayerContent(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (!isUltraCompact) {
-                // Album art thumbnail
+                // Album art thumbnail (hidden atomically while Now Playing artwork is morphing so covers never double/ghost)
                 Box(
                     modifier = Modifier
                         .size(artSize)
+                        .onGloballyPositioned { coords ->
+                            if (coords.size.width > 0 && coords.size.height > 0) {
+                                val pos = coords.positionInRoot()
+                                onArtworkBounds?.invoke(
+                                    pos.x + coords.size.width / 2f,
+                                    pos.y + coords.size.height / 2f,
+                                    minOf(coords.size.width, coords.size.height).toFloat(),
+                                )
+                            }
+                        }
+                        .graphicsLayer {
+                            alpha = if (hideArtwork()) 0f else 1f
+                        }
                         .clip(RoundedCornerShape(10.dp)),
                 ) {
                     if (thumbnailUrl != null) {

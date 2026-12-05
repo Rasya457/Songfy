@@ -456,14 +456,11 @@ class BottomSheetState internal constructor(
     private fun settleSpring(response: Float) = spring<Dp>(
         dampingRatio = 1f,
         stiffness = (2f * PI.toFloat() / response).pow(2),
-        visibilityThreshold = 0.5.dp,
+        visibilityThreshold = 0.1.dp,
     )
 
-    // Revisi 2: settle collapse diperlambat 0.4 -> 0.55 detik (permintaan
-    // Rasya: jangan terlalu cepat). Flick ke atas tetap 0.32 detik supaya
-    // expand tetap responsif.
-    private val criticallyDampedSpring = settleSpring(response = 0.55f)
-    private val flickSpring = settleSpring(response = 0.42f)
+    private val criticallyDampedSpring = settleSpring(response = 0.44f)
+    private val flickSpring = settleSpring(response = 0.36f)
 
     private fun collapse() {
         collapse(criticallyDampedSpring)
@@ -474,11 +471,11 @@ class BottomSheetState internal constructor(
     }
 
     fun collapseSoft() {
-        collapse(settleSpring(response = 0.52f))
+        collapse(settleSpring(response = 0.44f))
     }
 
     fun expandSoft() {
-        expand(settleSpring(response = 0.68f))
+        expand(settleSpring(response = 0.46f))
     }
 
     fun dismiss() {

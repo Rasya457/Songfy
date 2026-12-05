@@ -5,13 +5,9 @@
 
 package com.metrolist.music.ui.component
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,7 +22,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,23 +44,29 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.songfy.ui.LocalSongfyBackdrop
 import com.songfy.ui.isSongfyDarkTheme
-import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 val LocalMenuState = compositionLocalOf { MenuState() }
 
@@ -105,23 +106,66 @@ fun AnimatedBottomSheet(
     properties: ModalBottomSheetProperties = ModalBottomSheetDefaults.properties,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    if (!isVisible) return
+    var renderDialog by remember { mutableStateOf(isVisible) }
+    val progressAnim = remember { Animatable(0f) }
+    val dragOffsetAnim = remember { Animatable(0f) }
+    var sheetHeightPx by remember { mutableFloatStateOf(0f) }
+    val reducedMotion = rememberReducedMotion()
+    val scope = rememberCoroutineScope()
+
+    if (isVisible && !renderDialog) {
+        renderDialog = true
+    }
+
+    LaunchedEffect(isVisible) {
+        if (isVisible) {
+            dragOffsetAnim.snapTo(0f)
+            progressAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = if (reducedMotion) {
+                    tween(160)
+                } else {
+                    spring(dampingRatio = 1f, stiffness = 420f)
+                },
+            )
+        } else if (renderDialog) {
+            val height = sheetHeightPx.coerceAtLeast(400f)
+            if (dragOffsetAnim.value >= height * 0.95f) {
+                progressAnim.snapTo(0f)
+            } else {
+                progressAnim.animateTo(
+                    targetValue = 0f,
+                    animationSpec = if (reducedMotion) {
+                        tween(130)
+                    } else {
+                        spring(dampingRatio = 1f, stiffness = 540f)
+                    },
+                )
+            }
+            dragOffsetAnim.snapTo(0f)
+            renderDialog = false
+        }
+    }
+
+    if (!renderDialog) return
 
     val isDark = isSongfyDarkTheme()
     val glassShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     val glassContainerColor = if (isDark) Color(0xF016161B) else Color(0xF5F6F7FA)
     val glassContentColor = if (isDark) Color.White else Color(0xFF111318)
-    val glassBorderColor = if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
+    val glassBorderBrush = remember(isDark) {
+        Brush.verticalGradient(
+            colors = if (isDark) {
+                listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.06f))
+            } else {
+                listOf(Color.White.copy(alpha = 0.75f), Color.Black.copy(alpha = 0.07f))
+            },
+        )
+    }
     val maxSheetHeight = (LocalConfiguration.current.screenHeightDp * 0.85f).dp
 
-    val visibleState = remember { MutableTransitionState(false) }
-    LaunchedEffect(Unit) {
-        visibleState.targetState = true
-    }
-    var dragOffsetY by remember { mutableFloatStateOf(0f) }
-
     Dialog(
-        onDismissRequest = onDismissRequest,
+        onDismissRequest = { if (isVisible) onDismissRequest() },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false,
@@ -134,62 +178,123 @@ fun AnimatedBottomSheet(
             LocalContentColor provides glassContentColor,
         ) {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onDismissRequest,
-                    ),
+                modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.BottomCenter,
             ) {
-                AnimatedVisibility(
-                    visibleState = visibleState,
-                    enter = slideInVertically(tween(240)) { it } + fadeIn(tween(180)),
-                    exit = slideOutVertically(tween(180)) { it } + fadeOut(tween(150)),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = maxSheetHeight)
-                            .offset { IntOffset(0, dragOffsetY.roundToInt().coerceAtLeast(0)) }
-                            .clip(glassShape)
-                            .background(glassContainerColor)
-                            .border(width = 0.75.dp, color = glassBorderColor, shape = glassShape)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = {},
-                            )
-                            .pointerInput(Unit) {
-                                detectVerticalDragGestures(
-                                    onVerticalDrag = { _, dragAmount ->
-                                        dragOffsetY = (dragOffsetY + dragAmount).coerceAtLeast(0f)
-                                    },
-                                    onDragEnd = {
-                                        if (dragOffsetY > 140f) {
-                                            onDismissRequest()
-                                        } else {
-                                            dragOffsetY = 0f
-                                        }
-                                    },
-                                    onDragCancel = { dragOffsetY = 0f },
-                                )
-                            }
-                            .imePadding()
-                            .navigationBarsPadding(),
-                    ) {
-                        if (dragHandle != null) {
-                            Box(
-                                modifier = Modifier.fillMaxWidth(),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                dragHandle()
-                            }
+                // Interactive scrim coupled to enter/exit spring & live drag offset
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val height = sheetHeightPx.coerceAtLeast(400f)
+                            val dragFraction = (dragOffsetAnim.value / height).coerceIn(0f, 1f)
+                            alpha = 0.55f * progressAnim.value * (1f - dragFraction)
                         }
-                        content()
+                        .background(Color.Black)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { if (isVisible) onDismissRequest() },
+                        ),
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = maxSheetHeight)
+                        .onSizeChanged { size ->
+                            if (size.height > 0) sheetHeightPx = size.height.toFloat()
+                        }
+                        .graphicsLayer {
+                            val p = progressAnim.value
+                            val height = sheetHeightPx.coerceAtLeast(400f)
+                            val slideY = (1f - p) * height
+                            translationY = if (reducedMotion) 0f else slideY + dragOffsetAnim.value
+                            alpha = if (reducedMotion) p else (p * 1.45f).coerceIn(0f, 1f)
+                            val s = if (reducedMotion) 1f else 0.965f + 0.035f * p
+                            scaleX = s
+                            scaleY = s
+                            transformOrigin = TransformOrigin(0.5f, 1f)
+                        }
+                        .clip(glassShape)
+                        .background(glassContainerColor)
+                        .border(width = 0.75.dp, brush = glassBorderBrush, shape = glassShape)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        )
+                        .pointerInput(Unit) {
+                            val velocityTracker = VelocityTracker()
+                            var rawDragY = 0f
+
+                            detectVerticalDragGestures(
+                                onDragStart = {
+                                    velocityTracker.resetTracking()
+                                    rawDragY = dragOffsetAnim.value
+                                },
+                                onVerticalDrag = { change, dragAmount ->
+                                    rawDragY += dragAmount
+                                    velocityTracker.addPosition(change.uptimeMillis, Offset(0f, rawDragY))
+                                    val dim = sheetHeightPx.coerceAtLeast(360f)
+                                    val nextY = if (rawDragY < 0f) {
+                                        // Apple rubber-band resistance past top boundary
+                                        val overshoot = -rawDragY
+                                        -(overshoot * dim * 0.55f) / (dim + 0.55f * overshoot)
+                                    } else {
+                                        rawDragY
+                                    }
+                                    scope.launch { dragOffsetAnim.snapTo(nextY) }
+                                },
+                                onDragEnd = {
+                                    val velocityY = velocityTracker.calculateVelocity().y
+                                    velocityTracker.resetTracking()
+                                    val height = sheetHeightPx.coerceAtLeast(400f)
+                                    // Apple momentum projection (d = 0.99 -> 0.099s)
+                                    val projectedY = dragOffsetAnim.value + velocityY * 0.099f
+                                    val dismissThreshold = (height * 0.30f).coerceIn(140f, 320f)
+                                    if (projectedY > dismissThreshold || velocityY > 900f) {
+                                        scope.launch {
+                                            dragOffsetAnim.animateTo(
+                                                targetValue = height,
+                                                initialVelocity = velocityY.coerceAtLeast(0f),
+                                                animationSpec = spring(dampingRatio = 1f, stiffness = 460f),
+                                            )
+                                            if (isVisible) onDismissRequest()
+                                        }
+                                    } else {
+                                        scope.launch {
+                                            dragOffsetAnim.animateTo(
+                                                targetValue = 0f,
+                                                initialVelocity = velocityY,
+                                                animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
+                                            )
+                                        }
+                                    }
+                                },
+                                onDragCancel = {
+                                    velocityTracker.resetTracking()
+                                    scope.launch {
+                                        dragOffsetAnim.animateTo(
+                                            targetValue = 0f,
+                                            animationSpec = spring(dampingRatio = 1f, stiffness = 420f),
+                                        )
+                                    }
+                                },
+                            )
+                        }
+                        .imePadding()
+                        .navigationBarsPadding(),
+                ) {
+                    if (dragHandle != null) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            dragHandle()
+                        }
                     }
+                    content()
                 }
             }
         }

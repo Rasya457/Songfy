@@ -9,14 +9,18 @@ import com.metrolist.music.ui.component.SettingsSubScreenScaffold
 import com.metrolist.music.ui.component.settingsSwitchColors
 
 import android.os.Build
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -31,7 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderState
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
+import com.metrolist.music.ui.component.SongfyIosSwitch as Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -95,6 +99,10 @@ import com.metrolist.music.constants.ShowDownloadedPlaylistKey
 import com.metrolist.music.constants.ShowLikedPlaylistKey
 import com.metrolist.music.constants.ShowTopPlaylistKey
 import com.metrolist.music.constants.ShowUploadedPlaylistKey
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import com.metrolist.music.constants.ArtworkStyle
+import com.metrolist.music.constants.ArtworkStyleKey
 import com.metrolist.music.constants.SliderStyle
 import com.metrolist.music.constants.SliderStyleKey
 import com.metrolist.music.constants.SlimNavBarKey
@@ -111,6 +119,8 @@ import com.metrolist.music.ui.component.IconButton
 import com.metrolist.music.ui.component.Material3SettingsGroup
 import com.metrolist.music.ui.component.Material3SettingsItem
 import com.metrolist.music.ui.component.PlayerSliderTrack
+import com.metrolist.music.ui.component.SongfyStyledSlider
+import com.metrolist.music.ui.component.artworkShapeFor
 import com.metrolist.music.ui.component.SquigglySlider
 import com.metrolist.music.ui.component.WavySlider
 import com.metrolist.music.ui.theme.DefaultThemeColor
@@ -132,7 +142,7 @@ fun AppearanceSettings(
     val (dynamicTheme, onDynamicThemeChange) =
         rememberPreference(
             DynamicThemeKey,
-            defaultValue = true,
+            defaultValue = false,
         )
     val (enableDynamicIcon, onEnableDynamicIconPrefChange) =
         rememberPreference(
@@ -296,6 +306,14 @@ fun AppearanceSettings(
             SliderStyleKey,
             defaultValue = SliderStyle.DEFAULT,
         )
+    val (artworkStyle, onArtworkStyleChange) =
+        rememberEnumPreference(
+            ArtworkStyleKey,
+            defaultValue = ArtworkStyle.FULL,
+        )
+    var showArtworkStyleDialog by rememberSaveable {
+        mutableStateOf(false)
+    }
     val (squigglySlider, onSquigglySliderChange) =
         rememberPreference(
             SquigglySliderKey,
@@ -592,23 +610,169 @@ fun AppearanceSettings(
     }
 
     if (showPlayerBackgroundDialog) {
-        EnumDialog(
-            onDismiss = { showPlayerBackgroundDialog = false },
-            onSelect = {
-                onPlayerBackgroundChange(it)
-                showPlayerBackgroundDialog = false
-            },
-            title = stringResource(R.string.player_background_style),
-            current = playerBackground,
-            values = availableBackgroundStyles,
-            valueText = {
-                when (it) {
-                    PlayerBackgroundStyle.DEFAULT -> stringResource(R.string.follow_theme)
-                    PlayerBackgroundStyle.GRADIENT -> stringResource(R.string.gradient)
-                    PlayerBackgroundStyle.BLUR -> stringResource(R.string.player_background_blur)
+        DefaultDialog(
+            buttons = {
+                TextButton(
+                    onClick = { showPlayerBackgroundDialog = false },
+                ) {
+                    Text(text = stringResource(android.R.string.cancel))
                 }
             },
-        )
+            onDismiss = { showPlayerBackgroundDialog = false },
+        ) {
+            val primaryColor = MaterialTheme.colorScheme.primary
+            val secondaryColor = MaterialTheme.colorScheme.secondary
+            val tertiaryColor = MaterialTheme.colorScheme.tertiary
+            val themeRows = listOf(
+                listOf(
+                    PlayerBackgroundStyle.DEFAULT to R.string.default_,
+                    PlayerBackgroundStyle.COLOR to R.string.player_theme_color,
+                ),
+                listOf(
+                    PlayerBackgroundStyle.TRANSPARENT to R.string.player_theme_transparent,
+                    PlayerBackgroundStyle.BLUR to R.string.player_background_blur,
+                ),
+                listOf(
+                    PlayerBackgroundStyle.GLOW to R.string.player_theme_glow,
+                    PlayerBackgroundStyle.MESH to R.string.player_theme_mesh,
+                ),
+            )
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            ) {
+                themeRows.forEach { rowItems ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        rowItems.forEach { (style, labelRes) ->
+                            val isSelected = playerBackground == style
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier =
+                                    Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .border(
+                                            if (isSelected) 2.dp else 1.dp,
+                                            if (isSelected) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.outlineVariant
+                                            },
+                                            RoundedCornerShape(16.dp),
+                                        )
+                                        .clickable {
+                                            onPlayerBackgroundChange(style)
+                                            showPlayerBackgroundDialog = false
+                                        }
+                                        .padding(10.dp),
+                            ) {
+                                val previewBg: Modifier = when (style) {
+                                    PlayerBackgroundStyle.DEFAULT -> Modifier.background(Color(0xFF14141A))
+                                    PlayerBackgroundStyle.COLOR -> Modifier.background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(
+                                                androidx.compose.ui.graphics.lerp(Color(0xFF14161C), primaryColor, 0.48f),
+                                                androidx.compose.ui.graphics.lerp(Color(0xFF0C0D12), primaryColor, 0.25f),
+                                            ),
+                                        ),
+                                    )
+                                    PlayerBackgroundStyle.TRANSPARENT -> Modifier.background(
+                                        Brush.linearGradient(
+                                            colors = listOf(
+                                                Color(0xFF28262E),
+                                                Color(0xFF121218),
+                                                Color(0xFF1E1C24),
+                                            ),
+                                        ),
+                                    )
+                                    PlayerBackgroundStyle.BLUR -> Modifier.background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(
+                                                primaryColor.copy(alpha = 0.65f),
+                                                Color(0xFF161822),
+                                                tertiaryColor.copy(alpha = 0.45f),
+                                            ),
+                                        ),
+                                    )
+                                    PlayerBackgroundStyle.GLOW -> Modifier.background(
+                                        Brush.radialGradient(
+                                            colors = listOf(
+                                                primaryColor.copy(alpha = 0.72f),
+                                                tertiaryColor.copy(alpha = 0.32f),
+                                                Color(0xFF0E1016),
+                                            ),
+                                        ),
+                                    )
+                                    PlayerBackgroundStyle.MESH -> Modifier.background(
+                                        Brush.linearGradient(
+                                            colors = listOf(
+                                                primaryColor.copy(alpha = 0.72f),
+                                                tertiaryColor.copy(alpha = 0.62f),
+                                                secondaryColor.copy(alpha = 0.58f),
+                                                Color(0xFF121218),
+                                            ),
+                                        ),
+                                    )
+                                    PlayerBackgroundStyle.GRADIENT -> Modifier.background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(primaryColor, Color.Black),
+                                        ),
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(92.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .then(previewBg),
+                                ) {
+                                    // Mini artwork card + control bars preview
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopCenter)
+                                            .padding(top = 10.dp)
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color.White.copy(alpha = 0.22f)),
+                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(0.55f)
+                                                .height(4.dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(Color.White.copy(alpha = 0.72f)),
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(3.dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(Color.White.copy(alpha = 0.30f)),
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = stringResource(labelRes),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     if (showMiniPlayerBackgroundDialog) {
@@ -746,6 +910,138 @@ fun AppearanceSettings(
         }
     }
 
+    if (showArtworkStyleDialog) {
+        DefaultDialog(
+            buttons = {
+                TextButton(
+                    onClick = { showArtworkStyleDialog = false },
+                ) {
+                    Text(text = stringResource(android.R.string.cancel))
+                }
+            },
+            onDismiss = { showArtworkStyleDialog = false },
+        ) {
+            val primaryColor = MaterialTheme.colorScheme.primary
+            val tertiaryColor = MaterialTheme.colorScheme.tertiary
+            val surfaceBg = MaterialTheme.colorScheme.surfaceContainerHighest
+            val artworkRows = listOf(
+                listOf(
+                    ArtworkStyle.DEFAULT to R.string.artwork_style_default,
+                    ArtworkStyle.CIRCLE to R.string.artwork_style_circle,
+                ),
+                listOf(
+                    ArtworkStyle.FULL to R.string.artwork_style_full,
+                    ArtworkStyle.SHAPE to R.string.artwork_style_shape,
+                ),
+            )
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                artworkRows.forEach { rowItems ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        rowItems.forEach { (style, labelRes) ->
+                            val isSelected = artworkStyle == style
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier =
+                                    Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .border(
+                                            if (isSelected) 2.dp else 1.dp,
+                                            if (isSelected) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.outlineVariant
+                                            },
+                                            RoundedCornerShape(16.dp),
+                                        )
+                                        .clickable {
+                                            onArtworkStyleChange(style)
+                                            showArtworkStyleDialog = false
+                                        }
+                                        .padding(10.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(104.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(surfaceBg),
+                                ) {
+                                    if (style == ArtworkStyle.FULL) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .fillMaxHeight(0.72f)
+                                                .background(
+                                                    Brush.verticalGradient(
+                                                        colors = listOf(
+                                                            primaryColor.copy(alpha = 0.85f),
+                                                            tertiaryColor.copy(alpha = 0.55f),
+                                                            Color.Transparent,
+                                                        ),
+                                                    ),
+                                                ),
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopCenter)
+                                                .padding(top = 10.dp)
+                                                .size(56.dp)
+                                                .clip(artworkShapeFor(style, defaultCornerRadius = 10.dp))
+                                                .background(
+                                                    Brush.linearGradient(
+                                                        colors = listOf(
+                                                            primaryColor.copy(alpha = 0.90f),
+                                                            tertiaryColor.copy(alpha = 0.75f),
+                                                        ),
+                                                    ),
+                                                ),
+                                        )
+                                    }
+                                    // Mini placeholder bars for title + seekbar
+                                    Column(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(0.55f)
+                                                .height(4.dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)),
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(3.dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f)),
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = stringResource(labelRes),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if (showSliderOptionDialog) {
         DefaultDialog(
             buttons = {
@@ -768,6 +1064,7 @@ fun AppearanceSettings(
 
             Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
             ) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -945,6 +1242,66 @@ fun AppearanceSettings(
                         )
                     }
                 }
+                val newSliderRows = listOf(
+                    listOf(
+                        SliderStyle.CAPSULE to R.string.slider_style_capsule,
+                        SliderStyle.LINE to R.string.slider_style_line,
+                    ),
+                    listOf(
+                        SliderStyle.WAVEFORM to R.string.slider_style_waveform,
+                        SliderStyle.NEW_BAR to R.string.slider_style_new_bar,
+                    ),
+                )
+                newSliderRows.forEach { rowItems ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        rowItems.forEach { (style, labelRes) ->
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier =
+                                    Modifier
+                                        .aspectRatio(1f)
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .border(
+                                            1.dp,
+                                            if (sliderStyle == style) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.outlineVariant
+                                            },
+                                            RoundedCornerShape(16.dp),
+                                        ).clickable {
+                                            onSliderStyleChange(style)
+                                            onSquigglySliderChange(false)
+                                            showSliderOptionDialog = false
+                                        }.padding(12.dp),
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    SongfyStyledSlider(
+                                        style = style,
+                                        value = 0.55f,
+                                        valueRange = 0f..1f,
+                                        onValueChange = { /* preview only */ },
+                                        colors = sliderPreviewColors,
+                                        enabled = false,
+                                    )
+                                }
+                                Text(
+                                    text = stringResource(labelRes),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1120,9 +1477,13 @@ fun AppearanceSettings(
                         description = {
                             Text(
                                 when (playerBackground) {
-                                    PlayerBackgroundStyle.DEFAULT -> stringResource(R.string.follow_theme)
-                                    PlayerBackgroundStyle.GRADIENT -> stringResource(R.string.gradient)
+                                    PlayerBackgroundStyle.DEFAULT -> stringResource(R.string.default_)
+                                    PlayerBackgroundStyle.COLOR -> stringResource(R.string.player_theme_color)
+                                    PlayerBackgroundStyle.TRANSPARENT -> stringResource(R.string.player_theme_transparent)
                                     PlayerBackgroundStyle.BLUR -> stringResource(R.string.player_background_blur)
+                                    PlayerBackgroundStyle.GLOW -> stringResource(R.string.player_theme_glow)
+                                    PlayerBackgroundStyle.MESH -> stringResource(R.string.player_theme_mesh)
+                                    PlayerBackgroundStyle.GRADIENT -> stringResource(R.string.gradient)
                                 },
                             )
                         },
@@ -1187,6 +1548,21 @@ fun AppearanceSettings(
                         onClick = { showPlayerButtonsStyleDialog = true },
                     ),
                     Material3SettingsItem(
+                        icon = painterResource(R.drawable.album),
+                        title = { Text(stringResource(R.string.artwork_style)) },
+                        description = {
+                            Text(
+                                when (artworkStyle) {
+                                    ArtworkStyle.DEFAULT -> stringResource(R.string.artwork_style_default)
+                                    ArtworkStyle.CIRCLE -> stringResource(R.string.artwork_style_circle)
+                                    ArtworkStyle.FULL -> stringResource(R.string.artwork_style_full)
+                                    ArtworkStyle.SHAPE -> stringResource(R.string.artwork_style_shape)
+                                },
+                            )
+                        },
+                        onClick = { showArtworkStyleDialog = true },
+                    ),
+                    Material3SettingsItem(
                         icon = painterResource(R.drawable.sliders),
                         title = { Text(stringResource(R.string.player_slider_style)) },
                         description = {
@@ -1208,6 +1584,22 @@ fun AppearanceSettings(
 
                                     SliderStyle.SLIM -> {
                                         stringResource(R.string.slim)
+                                    }
+
+                                    SliderStyle.CAPSULE -> {
+                                        stringResource(R.string.slider_style_capsule)
+                                    }
+
+                                    SliderStyle.LINE -> {
+                                        stringResource(R.string.slider_style_line)
+                                    }
+
+                                    SliderStyle.WAVEFORM -> {
+                                        stringResource(R.string.slider_style_waveform)
+                                    }
+
+                                    SliderStyle.NEW_BAR -> {
+                                        stringResource(R.string.slider_style_new_bar)
                                     }
                                 },
                             )

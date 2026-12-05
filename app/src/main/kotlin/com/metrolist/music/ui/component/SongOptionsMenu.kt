@@ -229,6 +229,12 @@ fun SongOptionsMenu(
             // ── Grup 4: Alat Pemutar ──
             HorizontalDivider(color = MenuSeparator, thickness = 0.5.dp)
             MenuRow(
+                icon = SongfyIcons.Sliders,
+                title = "Equalizer",
+                subtitle = "Parametric & 10-Band EQ",
+                onClick = { onAction("equalizer") },
+            )
+            MenuRow(
                 icon = SongfyIcons.Moon,
                 title = "Sleep timer",
                 onClick = { onAction("sleep") },

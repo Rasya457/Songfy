@@ -488,7 +488,7 @@ class MainActivity : FragmentActivity() {
         syncUtils: SyncUtils,
     ) {
         val reducedMotion = rememberReducedMotion()
-        val enableDynamicTheme by rememberPreference(DynamicThemeKey, defaultValue = true)
+        val enableDynamicTheme by rememberPreference(DynamicThemeKey, defaultValue = false)
         val enableHighRefreshRate by rememberPreference(EnableHighRefreshRateKey, defaultValue = true)
 
         LaunchedEffect(enableHighRefreshRate) {
@@ -545,7 +545,7 @@ class MainActivity : FragmentActivity() {
             mutableStateOf(selectedThemeColor)
         }
 
-        val themeColorCache = remember { mutableMapOf<String, Color>() }
+        val themeColorCache = remember { android.util.LruCache<String, Color>(64) }
 
         LaunchedEffect(selectedThemeColor) {
             if (!enableDynamicTheme) {
@@ -564,7 +564,7 @@ class MainActivity : FragmentActivity() {
                 .distinctUntilChanged { old, new -> old?.id == new?.id }
                 .collectLatest { song ->
                     if (song?.thumbnailUrl != null) {
-                        val cached = themeColorCache[song.thumbnailUrl]
+                        val cached = themeColorCache.get(song.thumbnailUrl)
                         if (cached != null) {
                             withFrameNanos { }
                             themeColor = cached
@@ -589,7 +589,7 @@ class MainActivity : FragmentActivity() {
                                     withContext(Dispatchers.Default) {
                                         result.image?.toBitmap()?.extractThemeColor()
                                     } ?: selectedThemeColor
-                                themeColorCache[song.thumbnailUrl] = extractedColor
+                                themeColorCache.put(song.thumbnailUrl, extractedColor)
                                 withFrameNanos { }
                                 themeColor = extractedColor
                             } catch (e: Exception) {
@@ -1145,9 +1145,40 @@ class MainActivity : FragmentActivity() {
 
                             // Pre-calculate values for graphicsLayer to avoid reading state during composition
                             val navBarTotalHeight = bottomInset + NavigationBarHeight
+                            val isFullOverlayRoute =
+                                currentRoute == "wrapped" ||
+                                    currentRoute == "monthly_recap" ||
+                                    currentRoute == "welcome_auth" ||
+                                    currentRoute == "youtube_login"
 
-                            if (!showRail && currentRoute != "wrapped") {
+                            if (!showRail && !isFullOverlayRoute) {
                                 Box {
+                                    // Draw LiquidGlassBottomBar underneath BottomSheetPlayer so the morphing Now Playing
+                                    // artwork glides cleanly ON TOP OF the MiniPlayer pill without being occluded behind it.
+                                    CompositionLocalProvider(
+                                        LocalSongfyBackdrop provides if (effectiveLiquidGlass) appBackdrop else null,
+                                    ) {
+                                        LiquidGlassBottomBar(
+                                            state = liquidNavState,
+                                            navigationItems = navigationItems,
+                                            currentRoute = currentRoute,
+                                            onNavItemClick = onNavItemClick,
+                                            playerConnection = activePlayerConnection,
+                                            showMiniPlayer = activePlayerConnection != null && !playerBottomSheetState.isDismissed,
+                                            showTabBar = shouldShowNavigationBar,
+                                            playerExpandProgress = { playerBottomSheetState.progress.coerceIn(0f, 1f) },
+                                            onPlayerClick = {
+                                                playerBottomSheetState.expandSoft()
+                                            },
+                                            onSearchLongClick = onSearchLongClick,
+                                            onHomeLongHold = { navController.navigate("settings") { launchSingleTop = true } },
+                                            modifier =
+                                                Modifier
+                                                    .align(Alignment.BottomCenter)
+                                                    .padding(bottom = bottomInsetDp + 8.dp),
+                                        )
+                                    }
+
                                     if (activePlayerConnection != null) {
                                         BottomSheetPlayer(
                                             state = playerBottomSheetState,
@@ -1159,33 +1190,9 @@ class MainActivity : FragmentActivity() {
                                             onNowPlayingModeChange = { nowPlayingMode = it },
                                         )
                                     }
-
-                                    CompositionLocalProvider(
-                                        LocalSongfyBackdrop provides if (effectiveLiquidGlass) appBackdrop else null,
-                                    ) {
-                                    LiquidGlassBottomBar(
-                                        state = liquidNavState,
-                                        navigationItems = navigationItems,
-                                        currentRoute = currentRoute,
-                                        onNavItemClick = onNavItemClick,
-                                        playerConnection = activePlayerConnection,
-                                        showMiniPlayer = activePlayerConnection != null && !playerBottomSheetState.isDismissed,
-                                        showTabBar = shouldShowNavigationBar,
-                                        playerExpandProgress = { playerBottomSheetState.progress.coerceIn(0f, 1f) },
-                                        onPlayerClick = {
-                                            playerBottomSheetState.expandSoft()
-                                        },
-                                        onSearchLongClick = onSearchLongClick,
-                                        onHomeLongHold = { navController.navigate("settings") { launchSingleTop = true } },
-                                        modifier =
-                                            Modifier
-                                                .align(Alignment.BottomCenter)
-                                                .padding(bottom = bottomInsetDp + 8.dp),
-                                    )
-                                    }
                                 }
                             } else {
-                                if (currentRoute != "wrapped") {
+                                if (!isFullOverlayRoute) {
                                     if (activePlayerConnection != null) {
                                         BottomSheetPlayer(
                                             state = playerBottomSheetState,
@@ -1257,7 +1264,12 @@ class MainActivity : FragmentActivity() {
                                     }
                                 }
 
-                            if (showRail && currentRoute != "wrapped") {
+                            if (showRail &&
+                                currentRoute != "wrapped" &&
+                                currentRoute != "monthly_recap" &&
+                                currentRoute != "welcome_auth" &&
+                                currentRoute != "youtube_login"
+                            ) {
                                 AppNavigationRail(
                                     navigationItems = navigationItems,
                                     currentRoute = currentRoute,
@@ -1278,14 +1290,23 @@ class MainActivity : FragmentActivity() {
                                     )
                                 }
                                 val parallaxDimAlpha = if (useDarkTheme) 0.6f else 0.82f
+                                val hasCompletedAuthOnboarding: Boolean = remember {
+                                    kotlinx.coroutines.runBlocking {
+                                        this@MainActivity.dataStore.data.first()[com.metrolist.music.constants.HasCompletedAuthOnboardingKey] ?: false
+                                    }
+                                }
                                 NavHost(
                                     navController = navController,
                                     startDestination =
-                                        when (tabOpenedFromShortcut ?: defaultOpenTab) {
-                                            NavigationTab.HOME -> Screens.Home
-                                            NavigationTab.SEARCH -> Screens.Search
-                                            NavigationTab.LIBRARY -> Screens.Library
-                                        }.route,
+                                        if (!hasCompletedAuthOnboarding && tabOpenedFromShortcut == null) {
+                                            "welcome_auth"
+                                        } else {
+                                            when (tabOpenedFromShortcut ?: defaultOpenTab) {
+                                                NavigationTab.HOME -> Screens.Home
+                                                NavigationTab.SEARCH -> Screens.Search
+                                                NavigationTab.LIBRARY -> Screens.Library
+                                            }.route
+                                        },
                                     enterTransition = {
                                         val targetRouteIndex = routeIndexMap[targetState.destination.route] ?: -1
                                         if (reducedMotion) {

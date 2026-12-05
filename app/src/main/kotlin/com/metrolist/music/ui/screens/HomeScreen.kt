@@ -80,6 +80,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -514,10 +515,15 @@ fun DailyDiscoverCard(
 ) {
     val navController = LocalNavController.current
     val database = LocalDatabase.current
-    val playCount by database.getLifetimePlayCount(dailyDiscover.recommendation.id).collectAsStateWithLifecycle(initialValue = 0)
+    val playCount by remember(dailyDiscover.recommendation.id) {
+        database.getLifetimePlayCount(dailyDiscover.recommendation.id)
+    }.collectAsStateWithLifecycle(initialValue = 0)
     val menuState = LocalMenuState.current
     val haptic = LocalHapticFeedback.current
     val artistNameAliases = LocalArtistNameAliases.current
+    val density = LocalDensity.current
+    val wideThresholdPx = remember(density) { with(density) { 200.dp.toPx() } }
+    var isWideCard by remember { mutableStateOf(false) }
 
     val song = dailyDiscover.recommendation as? SongItem
     val playsString = stringResource(R.string.plays)
@@ -547,7 +553,17 @@ fun DailyDiscoverCard(
             ),
         shape = RoundedCornerShape(28.dp),
     ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .onSizeChanged { size ->
+                        val wide = size.width > wideThresholdPx
+                        if (isWideCard != wide) {
+                            isWideCard = wide
+                        }
+                    },
+        ) {
             AsyncImage(
                 model =
                     ImageRequest
@@ -562,7 +578,7 @@ fun DailyDiscoverCard(
                         .fillMaxSize(),
             )
 
-            if (maxWidth > 200.dp) {
+            if (isWideCard) {
                 Box(
                     modifier =
                         Modifier
@@ -710,40 +726,49 @@ fun HomeScreen(
     // Cache the podcasts to prevent them from disappearing during refresh
     var cachedPodcasts by remember { mutableStateOf<List<PodcastItem>>(emptyList()) }
 
-    val featuredPodcasts =
+    val extractedPodcasts =
         remember(homePage, selectedChip) {
             if (selectedChip == null) {
-                cachedPodcasts = emptyList()
                 emptyList()
             } else {
-                val newPodcasts =
-                    homePage
-                        ?.sections
-                        ?.flatMap { it.items }
-                        ?.filterIsInstance<EpisodeItem>()
-                        ?.mapNotNull { episode ->
-                            episode.podcast?.let { podcast ->
-                                PodcastItem(
-                                    id = podcast.id,
-                                    title = podcast.name,
-                                    author = episode.author,
-                                    episodeCountText = null,
-                                    thumbnail = episode.thumbnail,
-                                    playEndpoint = null,
-                                    shuffleEndpoint = null,
-                                )
-                            }
-                        }?.distinctBy { it.id }
-                        ?.shuffled()
-                        ?.take(10)
-                        ?: emptyList()
-
-                // Only update cache if we got valid data; keep old data during refresh
-                if (newPodcasts.isNotEmpty()) {
-                    cachedPodcasts = newPodcasts
-                }
-                cachedPodcasts
+                homePage
+                    ?.sections
+                    ?.flatMap { it.items }
+                    ?.filterIsInstance<EpisodeItem>()
+                    ?.mapNotNull { episode ->
+                        episode.podcast?.let { podcast ->
+                            PodcastItem(
+                                id = podcast.id,
+                                title = podcast.name,
+                                author = episode.author,
+                                episodeCountText = null,
+                                thumbnail = episode.thumbnail,
+                                playEndpoint = null,
+                                shuffleEndpoint = null,
+                            )
+                        }
+                    }?.distinctBy { it.id }
+                    ?.shuffled()
+                    ?.take(10)
+                    ?: emptyList()
             }
+        }
+
+    LaunchedEffect(selectedChip, extractedPodcasts) {
+        if (selectedChip == null) {
+            cachedPodcasts = emptyList()
+        } else if (extractedPodcasts.isNotEmpty()) {
+            cachedPodcasts = extractedPodcasts
+        }
+    }
+
+    val featuredPodcasts =
+        if (selectedChip == null) {
+            emptyList()
+        } else if (extractedPodcasts.isNotEmpty()) {
+            extractedPodcasts
+        } else {
+            cachedPodcasts
         }
 
     val scope = rememberCoroutineScope()
@@ -1671,16 +1696,18 @@ fun HomeScreen(
                                             items(
                                                 items = quickPicks.distinctBy { it.id },
                                                 key = { "home_quickpick_${it.id}" },
+                                                contentType = { "song_list_item" },
                                             ) { originalSong ->
                                             // fetch song from database to keep updated
-                                            val song by database
-                                                .song(originalSong.id)
-                                                .collectAsStateWithLifecycle(initialValue = originalSong)
+                                            val song by remember(originalSong.id) {
+                                                database.song(originalSong.id)
+                                            }.collectAsStateWithLifecycle(initialValue = originalSong)
+                                            val currentSong = song ?: originalSong
 
                                             SongListItem(
-                                                song = song!!,
+                                                song = currentSong,
                                                 showInLibraryIcon = true,
-                                                isActive = song!!.id == mediaMetadataState?.value?.id,
+                                                isActive = currentSong.id == mediaMetadataState?.value?.id,
                                                 isPlaying = isPlayingState?.value ?: false,
                                                 isSwipeable = false,
                                                 trailingContent = {
@@ -1688,7 +1715,7 @@ fun HomeScreen(
                                                         onClick = {
                                                             menuState.show {
                                                                 SongMenu(
-                                                                    originalSong = song!!,
+                                                                    originalSong = currentSong,
                                                                     onDismiss = menuState::dismiss,
                                                                 )
                                                             }
@@ -1706,18 +1733,18 @@ fun HomeScreen(
                                                         .combinedClickable(
                                                             onClick = {
                                                                 if (!isListenTogetherGuest) {
-                                                                    if (song!!.id == mediaMetadataState?.value?.id) {
+                                                                    if (currentSong.id == mediaMetadataState?.value?.id) {
                                                                         playerConnection?.togglePlayPause()
                                                                     } else {
                                                                         playerConnection?.playQueue(
                                                                             if (autoRadioQueue) {
                                                                                 YouTubeQueue.radio(
-                                                                                    song!!.toMediaMetadata(),
+                                                                                    currentSong.toMediaMetadata(),
                                                                                 )
                                                                             } else {
                                                                                 ListQueue(
-                                                                                    title = song!!.title,
-                                                                                    items = listOf(song!!.toMediaItem())
+                                                                                    title = currentSong.title,
+                                                                                    items = listOf(currentSong.toMediaItem())
                                                                                 )
                                                                             }
                                                                         )
@@ -1728,7 +1755,7 @@ fun HomeScreen(
                                                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                                 menuState.show {
                                                                     SongMenu(
-                                                                        originalSong = song!!,
+                                                                        originalSong = currentSong,
                                                                         onDismiss = menuState::dismiss,
                                                                     )
                                                                 }
@@ -1936,15 +1963,17 @@ fun HomeScreen(
                                             items(
                                                 items = forgottenFavorites.distinctBy { it.id },
                                                 key = { "home_forgotten_${it.id}" },
+                                                contentType = { "song_list_item" },
                                             ) { originalSong ->
-                                            val song by database
-                                                .song(originalSong.id)
-                                                .collectAsStateWithLifecycle(initialValue = originalSong)
+                                            val song by remember(originalSong.id) {
+                                                database.song(originalSong.id)
+                                            }.collectAsStateWithLifecycle(initialValue = originalSong)
+                                            val currentSong = song ?: originalSong
 
                                             SongListItem(
-                                                song = song!!,
+                                                song = currentSong,
                                                 showInLibraryIcon = true,
-                                                isActive = song!!.id == mediaMetadataState?.value?.id,
+                                                isActive = currentSong.id == mediaMetadataState?.value?.id,
                                                 isPlaying = isPlayingState?.value ?: false,
                                                 isSwipeable = false,
                                                 trailingContent = {
@@ -1953,7 +1982,7 @@ fun HomeScreen(
                                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                             menuState.show {
                                                                 SongMenu(
-                                                                    originalSong = song!!,
+                                                                    originalSong = currentSong,
                                                                     onDismiss = menuState::dismiss,
                                                                 )
                                                             }
@@ -1971,18 +2000,18 @@ fun HomeScreen(
                                                         .combinedClickable(
                                                             onClick = {
                                                                 if (!isListenTogetherGuest) {
-                                                                    if (song!!.id == mediaMetadataState?.value?.id) {
+                                                                    if (currentSong.id == mediaMetadataState?.value?.id) {
                                                                         playerConnection?.togglePlayPause()
                                                                     } else {
                                                                         playerConnection?.playQueue(
                                                                             if (autoRadioQueue) {
                                                                                 YouTubeQueue.radio(
-                                                                                    song!!.toMediaMetadata(),
+                                                                                    currentSong.toMediaMetadata(),
                                                                                 )
                                                                             } else {
                                                                                 ListQueue(
-                                                                                    title = song!!.title,
-                                                                                    items = listOf(song!!.toMediaItem())
+                                                                                    title = currentSong.title,
+                                                                                    items = listOf(currentSong.toMediaItem())
                                                                                 )
                                                                             }
                                                                         )
@@ -1993,7 +2022,7 @@ fun HomeScreen(
                                                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                                 menuState.show {
                                                                     SongMenu(
-                                                                        originalSong = song!!,
+                                                                        originalSong = currentSong,
                                                                         onDismiss = menuState::dismiss,
                                                                     )
                                                                 }

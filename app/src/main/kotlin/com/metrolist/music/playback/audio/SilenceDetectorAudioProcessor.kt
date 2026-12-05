@@ -38,12 +38,18 @@ class SilenceDetectorAudioProcessor(
 
     private var notifiedThisSilence = false
 
+    private var encoding: Int = C.ENCODING_PCM_16BIT
+
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
-        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
+        val isSupportedEncoding =
+            inputAudioFormat.encoding == C.ENCODING_PCM_16BIT ||
+                inputAudioFormat.encoding == C.ENCODING_PCM_FLOAT
+        if (!isSupportedEncoding) {
             throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
         }
         sampleRate = inputAudioFormat.sampleRate
         channelCount = inputAudioFormat.channelCount
+        encoding = inputAudioFormat.encoding
         return inputAudioFormat
     }
 
@@ -65,17 +71,30 @@ class SilenceDetectorAudioProcessor(
     private fun detectSilence(inputBuffer: ByteBuffer) {
         inputBuffer.order(ByteOrder.LITTLE_ENDIAN)
 
-        val frameCount = inputBuffer.remaining() / 2 / channelCount
+        val isFloat = encoding == C.ENCODING_PCM_FLOAT
+        val bytesPerSample = if (isFloat) 4 else 2
+        val frameCount = inputBuffer.remaining() / bytesPerSample / channelCount
         val basePosition = inputBuffer.position()
+        val floatThreshold = silenceThreshold / 32768f
 
         repeat(frameCount) { frameIndex ->
-            var framePeak = 0
-            repeat(channelCount) { channelIndex ->
-                val sampleIndex = basePosition + (frameIndex * channelCount + channelIndex) * 2
-                framePeak = maxOf(framePeak, abs(inputBuffer.getShort(sampleIndex).toInt()))
+            val isSilentFrame = if (isFloat) {
+                var framePeak = 0f
+                repeat(channelCount) { channelIndex ->
+                    val sampleIndex = basePosition + (frameIndex * channelCount + channelIndex) * 4
+                    framePeak = maxOf(framePeak, abs(inputBuffer.getFloat(sampleIndex)))
+                }
+                framePeak < floatThreshold
+            } else {
+                var framePeak = 0
+                repeat(channelCount) { channelIndex ->
+                    val sampleIndex = basePosition + (frameIndex * channelCount + channelIndex) * 2
+                    framePeak = maxOf(framePeak, abs(inputBuffer.getShort(sampleIndex).toInt()))
+                }
+                framePeak < silenceThreshold
             }
 
-            if (framePeak < silenceThreshold) {
+            if (isSilentFrame) {
                 consecutiveSilentFrames++
                 if (consecutiveSilentFrames * 1_000_000L / sampleRate >= minSilenceDurationUs) {
                     inSilence = true

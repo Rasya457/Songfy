@@ -428,8 +428,8 @@ fun OriginalLyrics(
                 MaterialTheme.colorScheme.primary
             }
 
-            PlayerBackgroundStyle.BLUR, PlayerBackgroundStyle.GRADIENT -> {
-                // For blur/gradient backgrounds, always use light colors regardless of theme
+            else -> {
+                // For blur/gradient/color/glow/mesh/transparent backgrounds, always use light colors
                 Color.White
             }
         }

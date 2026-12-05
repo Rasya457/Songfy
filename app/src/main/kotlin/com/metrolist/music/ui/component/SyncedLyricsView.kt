@@ -16,6 +16,8 @@ package com.metrolist.music.ui.component
 
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -23,9 +25,13 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import com.metrolist.music.ui.utils.fadingEdge
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -63,6 +69,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -80,6 +87,7 @@ import com.metrolist.music.utils.rememberEnumPreference
 import com.metrolist.music.utils.rememberPreference
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -110,8 +118,12 @@ import com.songfy.ui.icons.SongfyIcons
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+// Drag distance (px) in one direction before the controls react, so tiny jitters never flicker them.
+private const val DIRECTION_TRIGGER_PX = 36f
 
 @Composable
 fun SyncedLyricsView(
@@ -130,6 +142,8 @@ fun SyncedLyricsView(
     bottomContentPadding: Dp = 160.dp,
     onUserInteraction: (() -> Unit)? = null,
     onScrollUp: (() -> Unit)? = null,
+    onScrollDown: (() -> Unit)? = null,
+    showFloatingActions: Boolean = true,
     isSelectionMode: Boolean = false,
     selectedIndices: Set<Int> = emptySet(),
     onToggleLineSelection: (Int) -> Unit = {},
@@ -198,16 +212,34 @@ fun SyncedLyricsView(
     val lyricItemInteraction = remember { MutableInteractionSource() }
     val currentOnUserInteraction = rememberUpdatedState(onUserInteraction)
     val currentOnScrollUp = rememberUpdatedState(onScrollUp)
+    val currentOnScrollDown = rememberUpdatedState(onScrollDown)
     var isAutoFollowing by remember(lines) { mutableStateOf(true) }
     var isProgrammaticScroll by remember { mutableStateOf(false) }
     var userTouching by remember { mutableStateOf(false) }
+    var isResyncTransition by remember { mutableStateOf(false) }
+    val resyncScope = rememberCoroutineScope()
+    val resyncIconRotation = remember { Animatable(0f) }
 
     val nestedScrollConnection = remember(listState) {
         object : NestedScrollConnection {
+            // Accumulates drag distance per direction so tiny jitters never flicker the controls.
+            private var directionAcc = 0f
+
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (source == NestedScrollSource.UserInput && abs(available.y) > 0.5f) {
                     isAutoFollowing = false
-                    currentOnScrollUp.value?.invoke()
+                    val dy = available.y
+                    if (dy * directionAcc < 0f) directionAcc = 0f
+                    directionAcc += dy
+                    // dy < 0: finger moves up, list scrolls toward later lyrics (scroll down).
+                    // dy > 0: finger moves down, list scrolls toward earlier lyrics (scroll up).
+                    if (directionAcc <= -DIRECTION_TRIGGER_PX) {
+                        directionAcc = 0f
+                        currentOnScrollDown.value?.invoke()
+                    } else if (directionAcc >= DIRECTION_TRIGGER_PX) {
+                        directionAcc = 0f
+                        currentOnScrollUp.value?.invoke()
+                    }
                 }
                 return Offset.Zero
             }
@@ -223,7 +255,6 @@ fun SyncedLyricsView(
                 if (scrolling && touching) {
                     isAutoFollowing = false
                     wasUserScrolling = true
-                    currentOnScrollUp.value?.invoke()
                 } else if (!scrolling && wasUserScrolling) {
                     wasUserScrolling = false
                     currentOnUserInteraction.value?.invoke()
@@ -234,6 +265,7 @@ fun SyncedLyricsView(
     LaunchedEffect(lines, isAutoFollowing, listState.isScrollInProgress, isSelectionMode, lyricsScroll) {
         if (lyricsScroll && !isSelectionMode && !isAutoFollowing && !listState.isScrollInProgress) {
             delay(5000L)
+            isResyncTransition = true
             isAutoFollowing = true
         }
     }
@@ -243,6 +275,7 @@ fun SyncedLyricsView(
         if (isSelectionMode || !lyricsScroll || !isAutoFollowing || activeIndex !in lines.indices) return@LaunchedEffect
         if (userTouching) return@LaunchedEffect
         isProgrammaticScroll = true
+        val resyncEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
         try {
             val activeItem = listState.layoutInfo.visibleItemsInfo
                 .firstOrNull { it.index == activeIndex }
@@ -252,33 +285,55 @@ fun SyncedLyricsView(
                 val targetOffset = viewport.viewportStartOffset + vpSpan * 0.42f - activeItem.size * 0.5f
                 val distance = activeItem.offset - targetOffset
                 if (abs(distance) > 2f) {
-                    val span = lyricScrollLead(lines, activeIndex)
+                    val duration = if (isResyncTransition) {
+                        (380 + (abs(distance) * 0.18f).roundToInt()).coerceIn(380, 620)
+                    } else {
+                        lyricScrollLead(lines, activeIndex)
+                    }
                     listState.animateScrollBy(
                         value = distance,
-                        animationSpec = tween(durationMillis = span, easing = LyricEasing),
+                        animationSpec = tween(
+                            durationMillis = duration,
+                            easing = if (isResyncTransition) resyncEasing else LyricEasing,
+                        ),
                     )
                 }
             } else {
-                val vpHeight = listState.layoutInfo.viewportSize.height
-                val approxOffset = if (vpHeight > 0) -(vpHeight * 0.38f).roundToInt() else -140
+                val viewport = listState.layoutInfo
+                val vpHeight = viewport.viewportSize.height
+                val visibleItems = viewport.visibleItemsInfo
+                val avgItemHeight = if (visibleItems.isNotEmpty()) {
+                    visibleItems.sumOf { it.size } / visibleItems.size
+                } else {
+                    120
+                }
+                // Pre-center scrollOffset using measured average item height so off-screen resync lands in one fluid glide.
+                val centeredOffset = if (vpHeight > 0) {
+                    -(vpHeight * 0.42f - avgItemHeight * 0.5f).roundToInt()
+                } else {
+                    -160
+                }
                 listState.animateScrollToItem(
                     index = activeIndex,
-                    scrollOffset = approxOffset,
+                    scrollOffset = centeredOffset,
                 )
                 val settled = listState.layoutInfo.visibleItemsInfo
                     .firstOrNull { it.index == activeIndex }
                 if (settled != null) {
-                    val viewport = listState.layoutInfo
                     val vpSpan = (viewport.viewportEndOffset - viewport.viewportStartOffset).toFloat()
                     val targetOffset = viewport.viewportStartOffset + vpSpan * 0.42f - settled.size * 0.5f
-                    listState.animateScrollBy(
-                        value = settled.offset - targetOffset,
-                        animationSpec = tween(durationMillis = LYRIC_SETTLE_MS, easing = LyricEasing),
-                    )
+                    val residual = settled.offset - targetOffset
+                    if (abs(residual) > 8f) {
+                        listState.animateScrollBy(
+                            value = residual,
+                            animationSpec = tween(durationMillis = 220, easing = resyncEasing),
+                        )
+                    }
                 }
             }
         } finally {
             isProgrammaticScroll = false
+            isResyncTransition = false
         }
     }
 
@@ -340,11 +395,15 @@ fun SyncedLyricsView(
                 }
             },
     ) {
+        val reducedMotion = rememberReducedMotion()
+        val isBrowsingLyrics = userTouching || !isAutoFollowing
         LazyColumn(
             state = listState,
-            contentPadding = PaddingValues(top = 28.dp, bottom = bottomContentPadding, start = 20.dp, end = 20.dp),
+            contentPadding = PaddingValues(top = 36.dp, bottom = bottomContentPadding, start = 20.dp, end = 20.dp),
             verticalArrangement = Arrangement.spacedBy((20f * lyricsLineSpacing).dp),
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .fadingEdge(top = 36.dp, bottom = 56.dp),
         ) {
             itemsIndexed(
                 items = lines,
@@ -364,34 +423,41 @@ fun SyncedLyricsView(
                 val targetAlpha = when {
                     isUnsynced -> 0.90f
                     isCurrent -> 1.0f
+                    isBrowsingLyrics -> 0.72f
                     distance == 1 -> 0.45f
                     distance == 2 -> 0.28f
                     else -> 0.16f
                 }
                 val animAlpha by animateFloatAsState(
                     targetValue = targetAlpha,
-                    animationSpec = tween(
-                        durationMillis = LYRIC_SETTLE_MS,
-                        easing = LyricEasing,
-                    ),
+                    animationSpec = if (reducedMotion) {
+                        tween(160)
+                    } else {
+                        spring(dampingRatio = 1f, stiffness = 320f)
+                    },
                     label = "lyricsLineAlpha",
                 )
 
                 // Animated scale anchored to alignment edge so text never wobbles sideways
                 val targetScale = when {
-                    isUnsynced -> 1.0f
+                    isUnsynced || reducedMotion -> 1.0f
                     isCurrent -> 1.0f
+                    isBrowsingLyrics -> 0.97f
                     distance == 1 -> 0.95f
                     else -> 0.92f
                 }
                 val animScale by animateFloatAsState(
                     targetValue = targetScale,
-                    animationSpec = tween(durationMillis = LYRIC_SETTLE_MS, easing = LyricEasing),
+                    animationSpec = if (reducedMotion) {
+                        tween(120)
+                    } else {
+                        spring(dampingRatio = 0.92f, stiffness = 360f)
+                    },
                     label = "lyricsLineScale",
                 )
 
-                // Distance-based blur (draw phase only)
-                val targetBlurRadius: Dp = if (!isUnsynced && enableBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                // Distance-based blur (unblurs smoothly while user scrolls manually)
+                val targetBlurRadius: Dp = if (!isUnsynced && !isBrowsingLyrics && enableBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     when {
                         isCurrent -> 0.dp
                         distance == 1 -> 1.2.dp
@@ -401,7 +467,11 @@ fun SyncedLyricsView(
                 } else 0.dp
                 val blurRadius by animateDpAsState(
                     targetValue = targetBlurRadius,
-                    animationSpec = tween(durationMillis = LYRIC_SETTLE_MS, easing = LyricEasing),
+                    animationSpec = if (reducedMotion) {
+                        tween(140)
+                    } else {
+                        tween(durationMillis = if (isBrowsingLyrics) 220 else LYRIC_SETTLE_MS, easing = LyricEasing)
+                    },
                     label = "lyricsLineBlur",
                 )
 
@@ -582,12 +652,18 @@ fun SyncedLyricsView(
             }
         }
 
-        // Translate button — bottom-right corner of the lyrics area
+        // Translate button — bottom-right corner of the lyrics area; tucks away while the user reads ahead
         if (onTranslateClick != null) {
-            Box(
+            AnimatedVisibility(
+                visible = showFloatingActions,
+                enter = fadeIn(tween(200)) + scaleIn(initialScale = 0.85f, animationSpec = spring(dampingRatio = 0.85f, stiffness = 450f)),
+                exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.88f, animationSpec = tween(160)),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 20.dp, bottom = 20.dp)
+                    .padding(end = 20.dp, bottom = 20.dp),
+            ) {
+            Box(
+                modifier = Modifier
                     .size(44.dp)
                     .clip(CircleShape)
                     .background(Color.White.copy(alpha = if (showTranslation) 0.22f else 0.10f))
@@ -621,43 +697,68 @@ fun SyncedLyricsView(
                     )
                 }
             }
+            }
         }
 
         // Floating "Sinkron ulang" pill when user scrolls away from active lyric
+        // Uses a single consistent Dark Frosted Obsidian palette across all songs for guaranteed contrast.
         AnimatedVisibility(
             visible = lyricsScroll && !isAutoFollowing && !isSelectionMode && activeIndex in lines.indices,
-            enter = fadeIn(tween(200)) + slideInVertically { it / 2 },
-            exit = fadeOut(tween(160)) + slideOutVertically { it / 2 },
+            enter = fadeIn(tween(220)) +
+                scaleIn(
+                    initialScale = 0.88f,
+                    animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
+                ) +
+                slideInVertically(
+                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
+                ) { it / 2 },
+            exit = fadeOut(tween(180)) +
+                scaleOut(targetScale = 0.90f, animationSpec = tween(180)) +
+                slideOutVertically(animationSpec = tween(180)) { it / 3 },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 16.dp),
         ) {
+            val resyncInteraction = remember { MutableInteractionSource() }
             Row(
                 modifier = Modifier
+                    .applePressScale(resyncInteraction, pressedScale = 0.94f)
+                    .shadow(12.dp, CircleShape, clip = false)
                     .clip(CircleShape)
-                    .songfyLiquidGlass(
-                        dark = true,
-                        shadowElevation = 12.dp,
-                        shape = CircleShape,
-                    )
-                    .clickable {
+                    .background(Color(0xDE181820))
+                    .border(1.dp, Color.White.copy(alpha = 0.20f), CircleShape)
+                    .clickable(
+                        interactionSource = resyncInteraction,
+                        indication = null,
+                    ) {
+                        resyncScope.launch {
+                            resyncIconRotation.snapTo(0f)
+                            resyncIconRotation.animateTo(
+                                targetValue = 360f,
+                                animationSpec = tween(durationMillis = 420, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)),
+                            )
+                        }
+                        isResyncTransition = true
                         isAutoFollowing = true
                     }
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 18.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 Icon(
                     painter = painterResource(R.drawable.sync),
                     contentDescription = null,
                     tint = Color.White,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier
+                        .size(16.dp)
+                        .graphicsLayer { rotationZ = resyncIconRotation.value },
                 )
                 Text(
                     text = "Sinkron ulang",
                     color = Color.White,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.1).sp,
                 )
             }
         }

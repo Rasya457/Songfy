@@ -55,6 +55,7 @@ val ForceBottomNavBarKey = booleanPreferencesKey("forceBottomNavBar")
 val SlimNavBarKey = booleanPreferencesKey("slimNavBar")
 val GridItemsSizeKey = stringPreferencesKey("gridItemSize")
 val SliderStyleKey = stringPreferencesKey("sliderStyle")
+val ArtworkStyleKey = stringPreferencesKey("artworkStyle")
 val SquigglySliderKey = booleanPreferencesKey("squigglySlider")
 val SwipeToSongKey = booleanPreferencesKey("SwipeToSong")
 val SwipeToRemoveSongKey = booleanPreferencesKey("SwipeToRemoveSong")
@@ -78,6 +79,17 @@ enum class SliderStyle {
     DEFAULT,
     WAVY,
     SLIM,
+    CAPSULE,
+    LINE,
+    WAVEFORM,
+    NEW_BAR,
+}
+
+enum class ArtworkStyle {
+    DEFAULT,
+    CIRCLE,
+    FULL,
+    SHAPE,
 }
 
 const val SYSTEM_DEFAULT = "SYSTEM_DEFAULT"
@@ -118,6 +130,8 @@ enum class AudioQuality {
 
 val AudioOffload = booleanPreferencesKey("enableOffload")
 val AudioTrackPlaybackParamsKey = booleanPreferencesKey("audioTrackPlaybackParams")
+val HighResFloatOutputKey = booleanPreferencesKey("highResFloatOutput")
+val HasCompletedAuthOnboardingKey = booleanPreferencesKey("hasCompletedAuthOnboarding")
 
 val VarispeedKey = booleanPreferencesKey("varispeed")
 
@@ -431,6 +445,10 @@ enum class PlayerBackgroundStyle {
     DEFAULT,
     GRADIENT,
     BLUR,
+    COLOR,
+    TRANSPARENT,
+    GLOW,
+    MESH,
 }
 
 val TopSize = stringPreferencesKey("topSize")

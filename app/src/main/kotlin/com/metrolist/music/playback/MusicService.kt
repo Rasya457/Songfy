@@ -108,6 +108,7 @@ import com.metrolist.music.constants.AudioNormalizationKey
 import com.metrolist.music.constants.AudioOffload
 import com.metrolist.music.constants.AudioQualityKey
 import com.metrolist.music.constants.AudioTrackPlaybackParamsKey
+import com.metrolist.music.constants.HighResFloatOutputKey
 import com.metrolist.music.constants.AutoDownloadOnLikeKey
 import com.metrolist.music.constants.AutoLoadMoreKey
 import com.metrolist.music.constants.AutoSkipNextOnErrorKey
@@ -204,6 +205,9 @@ import com.metrolist.music.playback.queues.YouTubeQueue
 import com.metrolist.music.playback.queues.YouTubePlaylistQueue
 import com.metrolist.music.playback.queues.filterExplicit
 import com.metrolist.music.playback.queues.filterVideoSongs
+import com.metrolist.music.playback.queues.dedupeBySong
+import com.metrolist.music.playback.queues.diversifyRadioUpNext
+import com.metrolist.music.playback.queues.songKey
 import com.metrolist.music.constants.LoudnessLevel
 import com.metrolist.music.constants.LoudnessLevelKey
 import com.metrolist.music.utils.CoilBitmapLoader
@@ -960,9 +964,10 @@ class MusicService :
         combine(
             dataStore.data.map { it[AudioOffload] ?: false },
             dataStore.data.map { it[CrossfadeEnabledKey] ?: false },
-        ) { offloadPref, crossfadeEnabled ->
-            // Force disable offload if crossfade is enabled to prevent volume ramp issues
-            if (crossfadeEnabled) false else offloadPref
+            equalizerService.isEqActive,
+        ) { offloadPref, crossfadeEnabled, eqActive ->
+            // Force disable offload if crossfade or EQ is enabled so AudioProcessors are never bypassed
+            if (crossfadeEnabled || eqActive) false else offloadPref
         }.distinctUntilChanged()
             .collectLatest(scope) { useOffload ->
                 player.setOffloadEnabled(useOffload)
@@ -1322,17 +1327,17 @@ class MusicService :
         val silenceProcessor = SilenceDetectorAudioProcessor { handleLongSilenceDetected() }
 
         // Set initial state — use pre-read prefs when available, otherwise fall back to DataStore
-        val useAudioTrackPlaybackParams = if (prefs != null) {
+        val (useAudioTrackPlaybackParams, useHighResFloatOutput) = if (prefs != null) {
             val skipSilence = prefs[SkipSilenceKey] ?: false
             val instantSkip = prefs[SkipSilenceInstantKey] ?: false
             silenceProcessor.instantModeEnabled = skipSilence && instantSkip
-            prefs[AudioTrackPlaybackParamsKey] ?: true
+            (prefs[AudioTrackPlaybackParamsKey] ?: true) to (prefs[HighResFloatOutputKey] ?: true)
         } else {
             runBlocking {
                 val skipSilence = dataStore.get(SkipSilenceKey, false)
                 val instantSkip = dataStore.get(SkipSilenceInstantKey, false)
                 silenceProcessor.instantModeEnabled = skipSilence && instantSkip
-                dataStore.get(AudioTrackPlaybackParamsKey, true)
+                dataStore.get(AudioTrackPlaybackParamsKey, true) to dataStore.get(HighResFloatOutputKey, true)
             }
         }
 
@@ -1343,7 +1348,15 @@ class MusicService :
                 .setMediaSourceFactory(
                     createMediaSourceFactory(normalizationProcessor) { createdPlayer },
                 )
-                .setRenderersFactory(createRenderersFactory(normalizationProcessor, eqProcessor, silenceProcessor, useAudioTrackPlaybackParams))
+                .setRenderersFactory(
+                    createRenderersFactory(
+                        normalizationProcessor,
+                        eqProcessor,
+                        silenceProcessor,
+                        useAudioTrackPlaybackParams,
+                        useHighResFloatOutput,
+                    ),
+                )
                 .setLoadControl(
                     // Start playback once ~750ms is buffered (media3's default is 1000ms) so first
                     // audio is audible a touch sooner. min/max/after-rebuffer match the media3 1.x
@@ -1376,14 +1389,14 @@ class MusicService :
         if (prefs != null) {
             val offload = prefs[AudioOffload] ?: false
             val crossfade = prefs[CrossfadeEnabledKey] ?: false
-            player.setOffloadEnabled(if (crossfade) false else offload)
+            player.setOffloadEnabled(if (crossfade || equalizerService.isEqActive.value) false else offload)
             player.skipSilenceEnabled = prefs[SkipSilenceKey] ?: false
         } else {
             player.apply {
                 runBlocking {
                     val offload = dataStore.get(AudioOffload, false)
                     val crossfade = dataStore.get(CrossfadeEnabledKey, false)
-                    setOffloadEnabled(if (crossfade) false else offload)
+                    setOffloadEnabled(if (crossfade || equalizerService.isEqActive.value) false else offload)
                     skipSilenceEnabled = dataStore.get(SkipSilenceKey, false)
                 }
             }
@@ -1844,6 +1857,7 @@ class MusicService :
                         .getInitialStatus()
                         .filterExplicit(dataStore.get(HideExplicitKey, false))
                         .filterVideoSongs(dataStore.get(HideVideoSongsKey, false))
+                        .dedupeBySong()
                 }
             if (queue.preloadItem != null && player.playbackState == STATE_IDLE) return@launch
             if (initialStatus.title != null) {
@@ -1853,26 +1867,44 @@ class MusicService :
             // Track original queue size for shuffle playlist first feature
             originalQueueSize = initialStatus.items.size
             if (queue.preloadItem != null) {
-                player.addMediaItems(
-                    0,
-                    initialStatus.items.subList(0, initialStatus.mediaItemIndex),
-                )
-                player.addMediaItems(
-                    initialStatus.items.subList(
-                        initialStatus.mediaItemIndex + 1,
-                        initialStatus.items.size,
-                    ),
-                )
+                // The searched/tapped song is already loaded as the preload item; drop every copy of it
+                // (same id or same song under another upload) from the radio so it never plays twice.
+                val seed = queue.preloadItem!!
+                val seedKey = seed.songKey()
+                val isSeedCopy: (MediaItem) -> Boolean = { item ->
+                    item.mediaId == seed.id || (seedKey != null && item.songKey() == seedKey)
+                }
+                val seedPos =
+                    initialStatus.items.indexOfFirst { it.mediaId == seed.id }.takeIf { it >= 0 }
+                        ?: initialStatus.mediaItemIndex
+                val beforeSeed = initialStatus.items.take(seedPos).filterNot(isSeedCopy)
+                val afterSeed = initialStatus.items.drop(seedPos).filterNot(isSeedCopy)
+                val combinedUpNext = beforeSeed + afterSeed
+                val finalUpNext = if (queue is YouTubeQueue && queue.isRadioMix) {
+                    withContext(Dispatchers.IO) {
+                        diversifyRadioUpNext(this@MusicService, seed.id, combinedUpNext)
+                    }
+                } else {
+                    combinedUpNext
+                }
+                originalQueueSize = finalUpNext.size + 1
+                player.addMediaItems(finalUpNext)
             } else {
+                val safeIdx = initialStatus.mediaItemIndex.coerceIn(0, initialStatus.items.lastIndex)
+                val finalItems = if (queue is YouTubeQueue && queue.isRadioMix && initialStatus.items.size > 1) {
+                    val currentItem = initialStatus.items[safeIdx]
+                    val rest = initialStatus.items.filterIndexed { index, _ -> index != safeIdx }
+                    val varied = withContext(Dispatchers.IO) {
+                        diversifyRadioUpNext(this@MusicService, currentItem.mediaId, rest)
+                    }
+                    listOf(currentItem) + varied
+                } else {
+                    initialStatus.items
+                }
+                val targetIndex = if (queue is YouTubeQueue && queue.isRadioMix) 0 else safeIdx
                 player.setMediaItems(
-                    initialStatus.items,
-                    if (initialStatus.mediaItemIndex >
-                        0
-                    ) {
-                        initialStatus.mediaItemIndex
-                    } else {
-                        0
-                    },
+                    finalItems,
+                    targetIndex,
                     initialStatus.position,
                 )
                 player.prepare()
@@ -1926,10 +1958,15 @@ class MusicService :
                     queueTitle = initialStatus.title
                 }
 
-                val radioItems =
-                    initialStatus.items.filter { item ->
-                        item.mediaId != currentMediaId
-                    }
+                val currentKey = currentMediaMetadata.songKey()
+                val dedupedRadio =
+                    initialStatus.items
+                        .filter { item ->
+                            item.mediaId != currentMediaId && (currentKey == null || item.songKey() != currentKey)
+                        }.dedupeBySong()
+                val radioItems = withContext(Dispatchers.IO) {
+                    diversifyRadioUpNext(this@MusicService, currentMediaId, dedupedRadio)
+                }
 
                 if (radioItems.isNotEmpty()) {
                     val itemCount = player.mediaItemCount
@@ -2632,6 +2669,9 @@ class MusicService :
             val queueCountSnapshot = player.mediaItemCount
             val currentIdxSnapshot = player.currentMediaItemIndex
             val existingIds = (0 until queueCountSnapshot).mapTo(HashSet()) { player.getMediaItemAt(it).mediaId }
+            val existingKeys = (0 until queueCountSnapshot).mapNotNullTo(HashSet()) { player.getMediaItemAt(it).songKey() }
+            // Artists of the song the user originally picked (e.g. from search): anchors the radio to that genre.
+            val seedArtistIds = currentQueue.preloadItem?.artists?.mapNotNull { it.id }?.toSet().orEmpty()
             val currentMeta = player.currentMetadata
             val currentArtistIds = currentMeta?.artists?.mapNotNull { it.id }?.toSet().orEmpty()
             val recentArtistIds = ((currentIdxSnapshot - 4).coerceAtLeast(0)..currentIdxSnapshot)
@@ -2664,8 +2704,11 @@ class MusicService :
                         val reanchoredIds = reanchoredItems.mapTo(HashSet()) { it.mediaId }
 
                         val candidates = (reanchoredItems + pageItems)
-                            .filter { it.mediaId !in existingIds }
-                            .distinctBy { it.mediaId }
+                            .filter { item ->
+                                val key = item.songKey()
+                                item.mediaId !in existingIds && (key == null || key !in existingKeys)
+                            }
+                            .dedupeBySong()
 
                         if (candidates.isEmpty() || currentQueue !is YouTubeQueue) {
                             return@withContext candidates
@@ -2683,8 +2726,12 @@ class MusicService :
                             val itemArtists = item.metadata?.artists?.mapNotNull { it.id }.orEmpty()
                             if (itemArtists.any { it in currentArtistIds }) score += 2.6f
                             if (itemArtists.any { it in recentArtistIds }) score += 1.8f
+                            if (itemArtists.any { it in seedArtistIds }) score += 2.0f
                             val tasteWeight = itemArtists.maxOfOrNull { topArtistWeights[it] ?: 0f } ?: 0f
-                            score += tasteWeight * 1.5f
+                            // Do not let listening history override the genre of an explicitly searched/picked song.
+                            if (currentQueue.preloadItem == null) {
+                                score += tasteWeight * 0.4f
+                            }
                             if (item.mediaId in reanchoredIds) score += 2.2f
                             item.mediaId to score
                         }
@@ -4118,6 +4165,7 @@ class MusicService :
         eqProcessor: CustomEqualizerAudioProcessor,
         silenceProcessor: SilenceDetectorAudioProcessor,
         useAudioTrackPlaybackParams: Boolean,
+        useHighResFloatOutput: Boolean,
     ) = object : DefaultRenderersFactory(this) {
         override fun buildAudioRenderers(
             context: Context,
@@ -4169,7 +4217,7 @@ class MusicService :
             enableAudioTrackPlaybackParams: Boolean,
         ) = DefaultAudioSink
             .Builder(this@MusicService)
-            .setEnableFloatOutput(enableFloatOutput)
+            .setEnableFloatOutput(useHighResFloatOutput || enableFloatOutput)
             .setEnableAudioTrackPlaybackParams(useAudioTrackPlaybackParams)
             .setAudioProcessorChain(
                 DefaultAudioSink.DefaultAudioProcessorChain(
