@@ -110,7 +110,7 @@ fun SettingsScreen(
     val allItems = remember {
         buildList {
             add(SettingsEntry("Account & integrations", "account_cloud"))
-            add(SettingsEntry("Login YouTube Music", "youtube_login"))
+            add(SettingsEntry("Masuk dengan Google", "youtube_login"))
             add(SettingsEntry(context.getString(R.string.integrations), "settings/integrations"))
             add(SettingsEntry(context.getString(R.string.listen_together), "settings/integrations/listen_together"))
             add(SettingsEntry(context.getString(R.string.appearance), "settings/appearance"))

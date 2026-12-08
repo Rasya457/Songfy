@@ -82,6 +82,8 @@ import com.metrolist.music.ui.component.LibrarySearchHeader
 import com.metrolist.music.ui.component.LibraryPlaylistGridItem
 import com.metrolist.music.ui.component.LibraryPlaylistListItem
 import com.metrolist.music.ui.component.LocalMenuState
+import com.metrolist.music.ui.component.SongfyPullToRefreshBox
+import kotlinx.coroutines.launch
 import com.metrolist.music.ui.component.PlaylistGridItem
 import com.metrolist.music.ui.component.PlaylistListItem
 import com.metrolist.music.ui.component.SortHeader
@@ -433,7 +435,21 @@ fun LibraryPlaylistsScreen(
         }
     }
 
-    Box(
+    var isRefreshing by remember { mutableStateOf(false) }
+
+    SongfyPullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = {
+            if (!isRefreshing) {
+                coroutineScope.launch {
+                    isRefreshing = true
+                    viewModel.sync()
+                    kotlinx.coroutines.delay(700L)
+                    isRefreshing = false
+                }
+            }
+        },
+        topPadding = 10.dp,
         modifier = Modifier.fillMaxSize(),
     ) {
         when (viewType) {

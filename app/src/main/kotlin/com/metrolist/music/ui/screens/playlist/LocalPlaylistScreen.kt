@@ -17,6 +17,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import com.metrolist.music.ui.component.PlaylistActionRow
 import com.metrolist.music.ui.component.GlassPopupMenuAction
 import com.metrolist.music.ui.component.PlaylistDynamicBackground
+import com.metrolist.music.ui.component.SongfyPullToRefreshBox
 import com.metrolist.music.ui.component.PlaylistFloatingTopBar
 import com.metrolist.music.ui.component.PlaylistGlassPopupMenu
 import com.metrolist.music.ui.component.formatPlaylistUpdatedText
@@ -524,6 +525,7 @@ fun LocalPlaylistScreen(
 
     val coverUrl = playlist?.playlist?.thumbnailUrl ?: playlist?.thumbnails?.firstOrNull()
     val coverPalette = rememberPlaylistCoverColors(coverUrl)
+    val useBackdrop = com.songfy.ui.rememberShouldUseBackdrop()
     val playlistBackdrop = rememberLayerBackdrop {
         drawRect(coverPalette.bottomColor)
         drawContent()
@@ -559,12 +561,33 @@ fun LocalPlaylistScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .layerBackdrop(playlistBackdrop),
+                    .then(if (useBackdrop) Modifier.layerBackdrop(playlistBackdrop) else Modifier),
             ) {
                 PlaylistDynamicBackground(
                     coverUrl = coverUrl,
                     palette = coverPalette,
                 )
+                val refreshScope = rememberCoroutineScope()
+                var isRefreshing by remember { mutableStateOf(false) }
+                SongfyPullToRefreshBox(
+                    isRefreshing = isRefreshing,
+                    onRefresh = {
+                        if (!isRefreshing) {
+                            refreshScope.launch {
+                                isRefreshing = true
+                                val pl = playlist?.playlist
+                                if (pl?.browseId != null) {
+                                    syncUtils.syncPlaylistSuspend(pl.browseId, pl.id)
+                                } else {
+                                    kotlinx.coroutines.delay(500L)
+                                }
+                                isRefreshing = false
+                            }
+                        }
+                    },
+                    indicatorColor = Color.White,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
                 LazyColumn(
                     state = lazyListState,
                     contentPadding = LocalPlayerAwareWindowInsets.current.union(WindowInsets.ime).asPaddingValues(),
@@ -936,6 +959,7 @@ fun LocalPlaylistScreen(
                 }
             }
         }
+                }
             }
         }
 
@@ -951,7 +975,7 @@ fun LocalPlaylistScreen(
             headerItems = 2,
         )
 
-        CompositionLocalProvider(LocalSongfyBackdrop provides playlistBackdrop) {
+        CompositionLocalProvider(LocalSongfyBackdrop provides if (useBackdrop) playlistBackdrop else null) {
             PlaylistFloatingTopBar(
                 modifier = Modifier.align(Alignment.TopCenter),
                 title = playlist?.playlist?.name.orEmpty(),

@@ -18,18 +18,34 @@ import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import com.metrolist.music.db.MusicDatabase
+import com.metrolist.music.db.entities.ArtistEntity
 import com.metrolist.music.db.entities.PlaylistEntity
 import com.metrolist.music.db.entities.PlaylistSongMap
+import com.metrolist.music.db.entities.SongArtistMap
 import com.metrolist.music.db.entities.SongEntity
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import timber.log.Timber
 import java.time.LocalDateTime
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -54,11 +70,26 @@ sealed interface CloudSignInResult {
     data class Error(val message: String) : CloudSignInResult
 }
 
+sealed interface CloudSignOutResult {
+    data class Success(
+        val syncedBeforeLogout: Boolean,
+        val clearedPlaylistsCount: Int,
+    ) : CloudSignOutResult
+
+    data class SyncFailedNeedsConfirmation(
+        val errorMessage: String,
+    ) : CloudSignOutResult
+}
+
 @Singleton
 class CloudAccountRepository @Inject constructor(
     @ApplicationContext private val appContext: Context,
     private val database: MusicDatabase,
 ) {
+    private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val autoSyncStarted = AtomicBoolean(false)
+    private val isSuppressingAutoSync = AtomicBoolean(false)
+
     private val isFirebaseReady: Boolean
         get() = runCatching {
             FirebaseApp.getApps(appContext).isNotEmpty() || FirebaseApp.initializeApp(appContext) != null
@@ -69,6 +100,48 @@ class CloudAccountRepository @Inject constructor(
 
     private val firestore: FirebaseFirestore?
         get() = if (isFirebaseReady) FirebaseFirestore.getInstance() else null
+
+    /**
+     * Starts a single debounced Room observer that automatically syncs local playlists & liked songs
+     * to Firestore whenever a signed-in Google user makes changes, while avoiding redundant writes.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
+    fun startAutoSync() {
+        if (!autoSyncStarted.compareAndSet(false, true)) return
+        syncScope.launch {
+            observeAuthUser()
+                .distinctUntilChanged { old, new -> old?.uid == new?.uid }
+                .flatMapLatest { user ->
+                    if (user == null) {
+                        emptyFlow()
+                    } else {
+                        combine(
+                            database.playlistsByNameAsc(),
+                            database.likedSongsCount(),
+                        ) { playlists, likedCount ->
+                            val localSignature = playlists
+                                .filter { it.playlist.browseId == null || it.playlist.isLocal }
+                                .map { pl ->
+                                    "${pl.playlist.id}:${pl.playlist.name}:${pl.songCount}:${pl.playlist.lastUpdateTime}:${pl.playlist.thumbnailUrl}"
+                                }
+                            likedCount to localSignature
+                        }
+                            .distinctUntilChanged()
+                            .drop(1) // Skip initial snapshot on login/app start
+                            .debounce(AUTO_SYNC_DEBOUNCE_MS)
+                            .map { user }
+                    }
+                }
+                .collect { user ->
+                    if (isSuppressingAutoSync.get()) return@collect
+                    if (getCurrentUser()?.uid != user.uid) return@collect
+                    backupLocalLibraryToCloud(user)
+                        .onFailure { err ->
+                            Timber.w(err, "[CLOUD_SYNC] Debounced auto-sync failed")
+                        }
+                }
+        }
+    }
 
     fun observeAuthUser(): Flow<CloudUserProfile?> = callbackFlow {
         val firebaseAuth = auth
@@ -137,14 +210,87 @@ class CloudAccountRepository @Inject constructor(
         }
     }
 
-    suspend fun signOut(activity: Activity?) {
-        runCatching {
-            auth?.signOut()
-            if (activity != null) {
-                CredentialManager.create(activity)
-                    .clearCredentialState(ClearCredentialStateRequest())
+    /**
+     * Restores the signed-in Google account's cloud playlists/liked songs immediately after login.
+     * If any legacy local playlists existed prior to sign-in, merges them and backs them up once.
+     */
+    suspend fun completeSignInSync(user: CloudUserProfile): Result<Pair<Int, Int>> =
+        withContext(Dispatchers.IO) {
+            isSuppressingAutoSync.set(true)
+            try {
+                val preExistingLocalCount = database.playlistsByNameAsc().first()
+                    .count { it.playlist.browseId == null || it.playlist.isLocal }
+                val restoreResult = restoreCloudLibraryToLocal(user)
+                if (preExistingLocalCount > 0) {
+                    backupLocalLibraryToCloud(user)
+                }
+                restoreResult
+            } finally {
+                isSuppressingAutoSync.set(false)
             }
         }
+
+    /**
+     * Performs a final cloud sync before signing out of Google, then clears local/cloud playlists
+     * from this device while preserving YouTube Music playlists (browseId != null).
+     */
+    suspend fun signOutAndClearLocalPlaylists(
+        activity: Activity?,
+        forceIfSyncFails: Boolean = false,
+    ): CloudSignOutResult = withContext(Dispatchers.IO) {
+        isSuppressingAutoSync.set(true)
+        try {
+            val currentUser = getCurrentUser()
+            val localPlaylists = database.playlistsByNameAsc().first()
+                .filter { it.playlist.browseId == null || it.playlist.isLocal }
+            val localLikedCount = database.likedSongsCount().first()
+            var syncedBeforeLogout = false
+
+            if (currentUser != null && !forceIfSyncFails && (localPlaylists.isNotEmpty() || localLikedCount > 0)) {
+                val backupRes = backupLocalLibraryToCloud(currentUser)
+                if (backupRes.isFailure) {
+                    val err = backupRes.exceptionOrNull()?.localizedMessage
+                        ?.takeIf { it.isNotBlank() }
+                        ?: "Tidak dapat terhubung ke cloud."
+                    return@withContext CloudSignOutResult.SyncFailedNeedsConfirmation(err)
+                }
+                syncedBeforeLogout = true
+            }
+
+            runCatching {
+                auth?.signOut()
+                if (activity != null) {
+                    withContext(Dispatchers.Main) {
+                        CredentialManager.create(activity)
+                            .clearCredentialState(ClearCredentialStateRequest())
+                    }
+                }
+            }
+
+            val clearedCount = clearLocalCloudPlaylists()
+            CloudSignOutResult.Success(
+                syncedBeforeLogout = syncedBeforeLogout,
+                clearedPlaylistsCount = clearedCount,
+            )
+        } finally {
+            isSuppressingAutoSync.set(false)
+        }
+    }
+
+    suspend fun clearLocalCloudPlaylists(): Int = withContext(Dispatchers.IO) {
+        val localPlaylists = database.playlistsByNameAsc().first()
+            .filter { it.playlist.browseId == null || it.playlist.isLocal }
+        if (localPlaylists.isEmpty()) return@withContext 0
+        database.transaction {
+            localPlaylists.forEach { pl ->
+                delete(pl.playlist)
+            }
+        }
+        localPlaylists.size
+    }
+
+    suspend fun signOut(activity: Activity?) {
+        signOutAndClearLocalPlaylists(activity, forceIfSyncFails = true)
     }
 
     suspend fun fetchCloudSummary(uid: String): Result<CloudBackupSummary?> {
@@ -163,8 +309,8 @@ class CloudAccountRepository @Inject constructor(
     }
 
     /**
-     * Migrates / backs up local Guest songs & local playlists into the signed-in Google user's Firestore document.
-     * Single batched write to stay well within Spark free-tier quotas.
+     * Backs up local liked songs & local playlists into the signed-in Google user's Firestore document.
+     * Single batched write (2 docs) to stay well within Spark free-tier quotas.
      */
     suspend fun backupLocalLibraryToCloud(user: CloudUserProfile): Result<CloudBackupSummary> =
         withContext(Dispatchers.IO) {
@@ -173,7 +319,7 @@ class CloudAccountRepository @Inject constructor(
                 val likedSongs = database.likedSongsByCreateDateDesc(limit = 300, offset = 0)
                 val allPlaylists = database.playlistsByNameAsc().first()
                     .filter { it.playlist.browseId == null || it.playlist.isLocal }
-                    .take(30)
+                    .take(50)
 
                 val likedMaps = likedSongs.map { s ->
                     mapOf(
@@ -181,13 +327,15 @@ class CloudAccountRepository @Inject constructor(
                         "title" to s.song.title,
                         "duration" to s.song.duration,
                         "thumbnailUrl" to (s.song.thumbnailUrl ?: ""),
+                        "albumId" to (s.song.albumId ?: ""),
                         "albumName" to (s.song.albumName ?: ""),
                         "totalPlayTime" to s.song.totalPlayTime,
+                        "artists" to s.artists.map { a -> mapOf("id" to a.id, "name" to a.name) },
                     )
                 }
 
                 val playlistMaps = allPlaylists.map { pl ->
-                    val plSongs = database.playlistSongs(pl.playlist.id, limit = 100, offset = 0)
+                    val plSongs = database.playlistSongs(pl.playlist.id, limit = 150, offset = 0)
                     mapOf(
                         "id" to pl.playlist.id,
                         "name" to pl.playlist.name,
@@ -198,7 +346,9 @@ class CloudAccountRepository @Inject constructor(
                                 "title" to ps.song.song.title,
                                 "duration" to ps.song.song.duration,
                                 "thumbnailUrl" to (ps.song.song.thumbnailUrl ?: ""),
+                                "albumId" to (ps.song.song.albumId ?: ""),
                                 "albumName" to (ps.song.song.albumName ?: ""),
+                                "artists" to ps.song.artists.map { a -> mapOf("id" to a.id, "name" to a.name) },
                             )
                         },
                     )
@@ -241,122 +391,153 @@ class CloudAccountRepository @Inject constructor(
     suspend fun restoreCloudLibraryToLocal(user: CloudUserProfile): Result<Pair<Int, Int>> =
         withContext(Dispatchers.IO) {
             val db = firestore ?: return@withContext Result.failure(IllegalStateException("Firestore tidak tersedia."))
-            runCatching {
-                val doc = db.collection(USERS_COLLECTION)
-                    .document(user.uid)
-                    .collection(BACKUP_SUBCOLLECTION)
-                    .document(LIBRARY_DOC)
-                    .get()
-                    .await()
+            val wasSuppressed = isSuppressingAutoSync.getAndSet(true)
+            try {
+                runCatching {
+                    val doc = db.collection(USERS_COLLECTION)
+                        .document(user.uid)
+                        .collection(BACKUP_SUBCOLLECTION)
+                        .document(LIBRARY_DOC)
+                        .get()
+                        .await()
 
-                if (!doc.exists()) return@runCatching 0 to 0
+                    if (!doc.exists()) return@runCatching 0 to 0
 
-                val nowDate = LocalDateTime.now()
-                var restoredSongs = 0
-                var restoredPlaylists = 0
+                    val nowDate = LocalDateTime.now()
+                    var restoredSongs = 0
+                    var restoredPlaylists = 0
 
-                val likedList = (doc.get("likedSongs") as? List<*>)
-                    ?.mapNotNull { it as? Map<*, *> }
-                    .orEmpty()
-
-                likedList.forEach { m ->
-                    val id = (m["id"] as? String)?.takeIf { it.isNotBlank() } ?: return@forEach
-                    val title = (m["title"] as? String)?.takeIf { it.isNotBlank() } ?: return@forEach
-                    val duration = ((m["duration"] as? Number)?.toInt()) ?: -1
-                    val thumb = (m["thumbnailUrl"] as? String)?.takeIf { it.isNotBlank() }
-                    val albumName = (m["albumName"] as? String)?.takeIf { it.isNotBlank() }
-                    val playTime = ((m["totalPlayTime"] as? Number)?.toLong()) ?: 0L
-
-                    val existing = database.song(id).first()
-                    if (existing == null) {
-                        database.query {
-                            insert(
-                                SongEntity(
-                                    id = id,
-                                    title = title,
-                                    duration = duration,
-                                    thumbnailUrl = thumb,
-                                    albumName = albumName,
-                                    liked = true,
-                                    likedDate = nowDate,
-                                    inLibrary = nowDate,
-                                    totalPlayTime = playTime,
-                                ),
-                            )
-                        }
-                        restoredSongs++
-                    } else if (!existing.song.liked) {
-                        database.query {
-                            update(existing.song.copy(liked = true, likedDate = existing.song.likedDate ?: nowDate))
-                        }
-                        restoredSongs++
-                    }
-                }
-
-                val existingPlaylistNames = database.playlistsByNameAsc().first()
-                    .map { it.playlist.name.lowercase() }
-                    .toMutableSet()
-
-                val playlists = (doc.get("playlists") as? List<*>)
-                    ?.mapNotNull { it as? Map<*, *> }
-                    .orEmpty()
-
-                playlists.forEach { pm ->
-                    val name = (pm["name"] as? String)?.takeIf { it.isNotBlank() } ?: return@forEach
-                    if (name.lowercase() in existingPlaylistNames) return@forEach
-                    val thumb = (pm["thumbnailUrl"] as? String)?.takeIf { it.isNotBlank() }
-                    val songs = (pm["songs"] as? List<*>)
+                    val likedList = (doc.get("likedSongs") as? List<*>)
                         ?.mapNotNull { it as? Map<*, *> }
                         .orEmpty()
 
-                    val newPlaylistId = PlaylistEntity.generatePlaylistId()
-                    database.query {
-                        insert(
-                            PlaylistEntity(
-                                id = newPlaylistId,
-                                name = name,
-                                thumbnailUrl = thumb,
-                                isLocal = true,
-                            ),
-                        )
-                    }
-                    songs.forEachIndexed { idx, sm ->
-                        val sId = (sm["id"] as? String)?.takeIf { it.isNotBlank() } ?: return@forEachIndexed
-                        val sTitle = (sm["title"] as? String)?.takeIf { it.isNotBlank() } ?: return@forEachIndexed
-                        val sDur = ((sm["duration"] as? Number)?.toInt()) ?: -1
-                        val sThumb = (sm["thumbnailUrl"] as? String)?.takeIf { it.isNotBlank() }
-                        val sAlbum = (sm["albumName"] as? String)?.takeIf { it.isNotBlank() }
-                        val existing = database.song(sId).first()
+                    likedList.forEach { m ->
+                        val id = (m["id"] as? String)?.takeIf { it.isNotBlank() } ?: return@forEach
+                        val title = (m["title"] as? String)?.takeIf { it.isNotBlank() } ?: return@forEach
+                        val duration = ((m["duration"] as? Number)?.toInt()) ?: -1
+                        val thumb = (m["thumbnailUrl"] as? String)?.takeIf { it.isNotBlank() }
+                        val albumId = (m["albumId"] as? String)?.takeIf { it.isNotBlank() }
+                        val albumName = (m["albumName"] as? String)?.takeIf { it.isNotBlank() }
+                        val playTime = ((m["totalPlayTime"] as? Number)?.toLong()) ?: 0L
+
+                        val existing = database.song(id).first()
                         if (existing == null) {
-                            database.query {
+                            database.transaction {
                                 insert(
                                     SongEntity(
-                                        id = sId,
-                                        title = sTitle,
-                                        duration = sDur,
-                                        thumbnailUrl = sThumb,
-                                        albumName = sAlbum,
+                                        id = id,
+                                        title = title,
+                                        duration = duration,
+                                        thumbnailUrl = thumb,
+                                        albumId = albumId,
+                                        albumName = albumName,
+                                        liked = true,
+                                        likedDate = nowDate,
+                                        inLibrary = nowDate,
+                                        totalPlayTime = playTime,
+                                    ),
+                                )
+                                insertRestoredArtists(id, m["artists"])
+                            }
+                            restoredSongs++
+                        } else if (!existing.song.liked) {
+                            database.query {
+                                update(existing.song.copy(liked = true, likedDate = existing.song.likedDate ?: nowDate))
+                            }
+                            restoredSongs++
+                        }
+                    }
+
+                    val existingPlaylistNames = database.playlistsByNameAsc().first()
+                        .map { it.playlist.name.lowercase() }
+                        .toMutableSet()
+
+                    val playlists = (doc.get("playlists") as? List<*>)
+                        ?.mapNotNull { it as? Map<*, *> }
+                        .orEmpty()
+
+                    playlists.forEach { pm ->
+                        val name = (pm["name"] as? String)?.takeIf { it.isNotBlank() } ?: return@forEach
+                        if (name.lowercase() in existingPlaylistNames) return@forEach
+                        val thumb = (pm["thumbnailUrl"] as? String)?.takeIf { it.isNotBlank() }
+                        val songs = (pm["songs"] as? List<*>)
+                            ?.mapNotNull { it as? Map<*, *> }
+                            .orEmpty()
+
+                        val newPlaylistId = PlaylistEntity.generatePlaylistId()
+                        database.query {
+                            insert(
+                                PlaylistEntity(
+                                    id = newPlaylistId,
+                                    name = name,
+                                    thumbnailUrl = thumb,
+                                    bookmarkedAt = nowDate,
+                                    lastUpdateTime = nowDate,
+                                    isEditable = true,
+                                    isLocal = true,
+                                ),
+                            )
+                        }
+                        songs.forEachIndexed { idx, sm ->
+                            val sId = (sm["id"] as? String)?.takeIf { it.isNotBlank() } ?: return@forEachIndexed
+                            val sTitle = (sm["title"] as? String)?.takeIf { it.isNotBlank() } ?: return@forEachIndexed
+                            val sDur = ((sm["duration"] as? Number)?.toInt()) ?: -1
+                            val sThumb = (sm["thumbnailUrl"] as? String)?.takeIf { it.isNotBlank() }
+                            val sAlbumId = (sm["albumId"] as? String)?.takeIf { it.isNotBlank() }
+                            val sAlbum = (sm["albumName"] as? String)?.takeIf { it.isNotBlank() }
+                            val existing = database.song(sId).first()
+                            if (existing == null) {
+                                database.transaction {
+                                    insert(
+                                        SongEntity(
+                                            id = sId,
+                                            title = sTitle,
+                                            duration = sDur,
+                                            thumbnailUrl = sThumb,
+                                            albumId = sAlbumId,
+                                            albumName = sAlbum,
+                                        ),
+                                    )
+                                    insertRestoredArtists(sId, sm["artists"])
+                                }
+                            }
+                            database.query {
+                                insert(
+                                    PlaylistSongMap(
+                                        playlistId = newPlaylistId,
+                                        songId = sId,
+                                        position = idx,
                                     ),
                                 )
                             }
                         }
-                        database.query {
-                            insert(
-                                PlaylistSongMap(
-                                    playlistId = newPlaylistId,
-                                    songId = sId,
-                                    position = idx,
-                                ),
-                            )
-                        }
+                        existingPlaylistNames.add(name.lowercase())
+                        restoredPlaylists++
                     }
-                    existingPlaylistNames.add(name.lowercase())
-                    restoredPlaylists++
-                }
 
-                restoredSongs to restoredPlaylists
+                    restoredSongs to restoredPlaylists
+                }
+            } finally {
+                if (!wasSuppressed) {
+                    isSuppressingAutoSync.set(false)
+                }
             }
         }
+
+    private fun com.metrolist.music.db.DatabaseDao.insertRestoredArtists(
+        songId: String,
+        rawArtists: Any?,
+    ) {
+        val list = (rawArtists as? List<*>)
+            ?.mapNotNull { it as? Map<*, *> }
+            .orEmpty()
+        list.forEachIndexed { index, am ->
+            val aName = (am["name"] as? String)?.takeIf { it.isNotBlank() } ?: return@forEachIndexed
+            val aId = (am["id"] as? String)?.takeIf { it.isNotBlank() } ?: ArtistEntity.generateArtistId()
+            insert(ArtistEntity(id = aId, name = aName))
+            insert(SongArtistMap(songId = songId, artistId = aId, position = index))
+        }
+    }
 
     private fun FirebaseUser.toProfile(): CloudUserProfile =
         CloudUserProfile(
@@ -371,6 +552,7 @@ class CloudAccountRepository @Inject constructor(
         const val USERS_COLLECTION = "users"
         const val BACKUP_SUBCOLLECTION = "cloud_backup"
         const val LIBRARY_DOC = "library"
+        const val AUTO_SYNC_DEBOUNCE_MS = 6_000L
         const val FALLBACK_WEB_CLIENT_ID =
             "472815180109-4eqe8er7rsrlcc6j9jqqoibo3g02f8dj.apps.googleusercontent.com"
     }

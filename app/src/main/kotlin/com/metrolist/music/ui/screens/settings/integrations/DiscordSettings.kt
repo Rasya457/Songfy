@@ -150,8 +150,19 @@ fun DiscordSettings(
     val (btn1Label, onBtn1LabelChange) = rememberPreference(DiscordButton1LabelKey, DiscordDefaults.BUTTON1_LABEL)
     val (btn1Url, onBtn1UrlChange) = rememberPreference(DiscordButton1UrlKey, DiscordDefaults.BUTTON1_URL_TEMPLATE)
     val (btn2Enabled, onBtn2EnabledChange) = rememberPreference(DiscordButton2EnabledKey, true)
-    val (btn2Label, onBtn2LabelChange) = rememberPreference(DiscordButton2LabelKey, DiscordDefaults.BUTTON2_LABEL)
-    val (btn2Url, onBtn2UrlChange) = rememberPreference(DiscordButton2UrlKey, DiscordDefaults.BUTTON2_URL)
+    val (rawBtn2Label, onBtn2LabelChange) = rememberPreference(DiscordButton2LabelKey, DiscordDefaults.BUTTON2_LABEL)
+    val (rawBtn2Url, onBtn2UrlChange) = rememberPreference(DiscordButton2UrlKey, DiscordDefaults.BUTTON2_URL)
+    val btn2Label = DiscordDefaults.normalizeButton2Label(rawBtn2Label)
+    val btn2Url = DiscordDefaults.normalizeButton2Url(rawBtn2Url)
+
+    LaunchedEffect(rawBtn2Label, rawBtn2Url) {
+        if (rawBtn2Label != btn2Label || rawBtn2Url != btn2Url) {
+            context.safeDataStoreEdit { prefs ->
+                if (rawBtn2Label != btn2Label) prefs[DiscordButton2LabelKey] = btn2Label
+                if (rawBtn2Url != btn2Url) prefs[DiscordButton2UrlKey] = btn2Url
+            }
+        }
+    }
     val (userStatus, onUserStatusChange) = rememberPreference(DiscordUserStatusKey, DiscordDefaults.USER_STATUS)
 
     var showActivityTypeDialog by remember { mutableStateOf(false) }
@@ -960,7 +971,7 @@ fun RichPresence(
         DiscordDefaults.BUTTON1_LABEL
     }
     val renderedBtn2Label = if (advancedMode) {
-        DiscordTemplateRenderer.render(btn2Label.ifEmpty { DiscordDefaults.BUTTON2_LABEL }, previewSongTitle, previewArtistName, previewAlbumName, song?.song?.id ?: "")
+        DiscordTemplateRenderer.render(DiscordDefaults.normalizeButton2Label(btn2Label), previewSongTitle, previewArtistName, previewAlbumName, song?.song?.id ?: "")
     } else {
         DiscordDefaults.BUTTON2_LABEL
     }
@@ -970,7 +981,7 @@ fun RichPresence(
         "${DiscordDefaults.YOUTUBE_WATCH_URL}${song?.song?.id.orEmpty()}"
     }
     val renderedBtn2Url = if (advancedMode) {
-        DiscordTemplateRenderer.render(btn2Url.ifEmpty { DiscordDefaults.BUTTON2_URL }, previewSongTitle, previewArtistName, previewAlbumName, song?.song?.id ?: "")
+        DiscordTemplateRenderer.render(DiscordDefaults.normalizeButton2Url(btn2Url), previewSongTitle, previewArtistName, previewAlbumName, song?.song?.id ?: "")
     } else {
         DiscordDefaults.BUTTON2_URL
     }

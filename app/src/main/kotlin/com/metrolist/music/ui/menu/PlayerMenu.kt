@@ -663,8 +663,7 @@ fun PlayerMenu(
                     buildList {
                         add(
                             Material3MenuItemData(
-                                title = { Text(text = stringResource(R.string.details)) },
-                                description = { Text(text = stringResource(R.string.details_desc)) },
+                                title = { Text(text = stringResource(R.string.song_info)) },
                                 icon = {
                                     Icon(
                                         painter = painterResource(R.drawable.info),

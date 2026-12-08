@@ -24,20 +24,31 @@ class BrowseViewModel @Inject constructor(
  
     val items = MutableStateFlow<List<YTItem>?>(emptyList())
     val title = MutableStateFlow<String?>("")
- 
+    val isRefreshing = MutableStateFlow(false)
+
     init {
+        viewModelScope.launch { fetchBrowse() }
+    }
+
+    fun refresh() {
+        if (isRefreshing.value) return
         viewModelScope.launch {
-            browseId?.let {
-                YouTube.browse(browseId, null).onSuccess { result ->
-                    // Store the title
-                    title.value = result.title
- 
-                    // Flatten the nested structure to get all YTItems
-                    val allItems = result.items.flatMap { it.items }
-                    items.value = allItems
-                }.onFailure {
-                    reportException(it)
-                }
+            isRefreshing.value = true
+            try {
+                fetchBrowse()
+            } finally {
+                isRefreshing.value = false
+            }
+        }
+    }
+
+    private suspend fun fetchBrowse() {
+        browseId?.let {
+            YouTube.browse(browseId, null).onSuccess { result ->
+                title.value = result.title
+                items.value = result.items.flatMap { it.items }
+            }.onFailure {
+                reportException(it)
             }
         }
     }

@@ -3,6 +3,7 @@ package com.metrolist.music.betterlyrics
 import org.w3c.dom.Element
 import org.w3c.dom.Node
 import timber.log.Timber
+import java.util.Locale
 import javax.xml.parsers.DocumentBuilderFactory
 
 object TTMLParser {
@@ -157,7 +158,7 @@ object TTMLParser {
             begin = findFirstSpanBegin(p) ?: return
         }
 
-        val startTime = parseTime(begin) + offset
+        val startTime = (parseTime(begin) + offset).coerceAtLeast(0.0)
         val spanInfos = mutableListOf<SpanInfo>()
         val backgroundLines = mutableListOf<ParsedLine>()
         
@@ -208,19 +209,26 @@ object TTMLParser {
 
     private fun parseWordSpan(span: Element, offset: Double, spanInfos: MutableList<SpanInfo>, node: Node) {
         val begin = timingAttr(span, "begin")
-        val end = timingAttr(span, "end")
-        val text = span.textContent ?: ""
-        if (begin.isNotEmpty() && end.isNotEmpty()) {
+        val endAttr = timingAttr(span, "end")
+        val durAttr = timingAttr(span, "dur")
+        val text = getDirectText(span)
+        if (begin.isNotEmpty() && (endAttr.isNotEmpty() || durAttr.isNotEmpty()) && text.isNotBlank()) {
+            val startSec = (parseTime(begin) + offset).coerceAtLeast(0.0)
+            val endSec = if (endAttr.isNotEmpty()) {
+                (parseTime(endAttr) + offset).coerceAtLeast(startSec)
+            } else {
+                (startSec + parseTime(durAttr)).coerceAtLeast(startSec)
+            }
             val next = node.nextSibling
-            val space = (text.isNotEmpty() && text.last().isWhitespace()) || 
-                        (next?.nodeType == Node.TEXT_NODE && next.textContent?.firstOrNull()?.isWhitespace() == true)
-            spanInfos.add(SpanInfo(text, parseTime(begin) + offset, parseTime(end) + offset, space))
+            val space = (text.isNotEmpty() && text.last().isWhitespace()) ||
+                (next?.nodeType == Node.TEXT_NODE && next.textContent?.firstOrNull()?.isWhitespace() == true)
+            spanInfos.add(SpanInfo(text, startSec, endSec, space))
         }
     }
 
     private fun parseBackgroundSpan(span: Element, parentStart: Double, offset: Double): ParsedLine? {
         val begin = timingAttr(span, "begin")
-        val start = if (begin.isNotEmpty()) parseTime(begin) + offset else parentStart
+        val start = if (begin.isNotEmpty()) (parseTime(begin) + offset).coerceAtLeast(0.0) else parentStart.coerceAtLeast(0.0)
         val spanInfos = mutableListOf<SpanInfo>()
         
         var child = span.firstChild
@@ -273,27 +281,28 @@ object TTMLParser {
 
     private fun mergeSpansIntoWords(spanInfos: List<SpanInfo>): List<ParsedWord> {
         if (spanInfos.isEmpty()) return emptyList()
-        val words = mutableListOf<ParsedWord>()
-        var text = StringBuilder(spanInfos[0].text)
-        var start = spanInfos[0].startTime
-        var end = spanInfos[0].endTime
-        
-        for (i in 1 until spanInfos.size) {
-            val prev = spanInfos[i - 1]
-            val curr = spanInfos[i]
-            if (prev.hasTrailingSpace && !prev.text.endsWith('-')) {
-                words.add(ParsedWord(text.toString(), start, end, true))
-                text = StringBuilder(curr.text)
-                start = curr.startTime
-                end = curr.endTime
+        // Preserve each timed TTML syllable/word span instead of collapsing non-spaced spans into one giant block,
+        // so Apple Music / lrc.red syllable timing glides smoothly across every syllable.
+        return spanInfos.mapNotNull { info ->
+            val cleaned = info.text.trim()
+            if (cleaned.isEmpty()) {
+                null
             } else {
-                text.append(curr.text)
-                end = curr.endTime
+                ParsedWord(
+                    text = cleaned,
+                    startTime = info.startTime.coerceAtLeast(0.0),
+                    endTime = maxOf(info.startTime, info.endTime).coerceAtLeast(0.0),
+                    hasTrailingSpace = info.hasTrailingSpace,
+                )
             }
         }
-        words.add(ParsedWord(text.toString(), start, end, spanInfos.last().hasTrailingSpace))
-        return words.map { it.copy(text = it.text.trim()) }.filter { it.text.isNotEmpty() }
     }
+
+    private fun sanitizeWordToken(raw: String): String =
+        raw.replace('|', ' ').replace('<', ' ').replace('>', ' ').trim()
+
+    private fun formatWordSec(sec: Double): String =
+        String.format(Locale.US, "%.3f", sec.coerceAtLeast(0.0))
 
     fun toLRC(lines: List<ParsedLine>): String {
         val agentMap = mutableMapOf<String, String>()
@@ -350,7 +359,7 @@ object TTMLParser {
             if (line.words.isNotEmpty()) {
                 sb.append('<')
                 line.words.forEachIndexed { i, w ->
-                    sb.append(w.text).append(':').append(w.startTime).append(':').append(w.endTime)
+                    sb.append(sanitizeWordToken(w.text)).append(':').append(formatWordSec(w.startTime)).append(':').append(formatWordSec(w.endTime))
                     if (i < line.words.lastIndex) sb.append('|')
                 }
                 sb.append(">\n")
@@ -362,7 +371,7 @@ object TTMLParser {
                 if (bg.words.isNotEmpty()) {
                     sb.append('<')
                     bg.words.forEachIndexed { i, w ->
-                        sb.append(w.text).append(':').append(w.startTime).append(':').append(w.endTime)
+                        sb.append(sanitizeWordToken(w.text)).append(':').append(formatWordSec(w.startTime)).append(':').append(formatWordSec(w.endTime))
                         if (i < bg.words.lastIndex) sb.append('|')
                     }
                     sb.append(">\n")
@@ -373,7 +382,7 @@ object TTMLParser {
     }
 
     private fun formatLrcTime(time: Double): String {
-        val ms = (time * 1000).toLong()
+        val ms = (time.coerceAtLeast(0.0) * 1000).toLong()
         val m = ms / 60000
         val s = (ms % 60000) / 1000
         val c = (ms % 1000) / 10

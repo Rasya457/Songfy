@@ -12,6 +12,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,6 +26,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -84,6 +88,7 @@ import com.metrolist.music.ui.component.HideOnScrollFAB
 import com.metrolist.music.ui.component.LibrarySearchEmptyPlaceholder
 import com.metrolist.music.ui.component.LibrarySearchHeader
 import com.metrolist.music.ui.component.LocalMenuState
+import com.metrolist.music.ui.component.SongfyPullToRefreshBox
 import com.metrolist.music.ui.component.SongListItem
 import com.metrolist.music.ui.component.SortHeader
 import com.metrolist.music.ui.menu.SongMenu
@@ -321,46 +326,138 @@ fun LibrarySongsScreen(
         }
     }
 
-    Box(
+    val bottomInset = LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding()
+    val isDark = com.songfy.ui.isSongfyDarkTheme()
+    val pillBg = if (isDark) Color(0xFF1C1C22) else Color(0xFFF2F2F7)
+    val dividerColor = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.07f)
+    var isRefreshing by remember { mutableStateOf(false) }
+
+    SongfyPullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = {
+            if (!isRefreshing) {
+                scope.launch {
+                    isRefreshing = true
+                    when (filter) {
+                        SongFilter.LIKED -> viewModel.syncLikedSongs()
+                        SongFilter.LIBRARY -> viewModel.syncLibrarySongs()
+                        SongFilter.UPLOADED -> viewModel.syncUploadedSongs()
+                        SongFilter.DOWNLOADED -> {}
+                    }
+                    kotlinx.coroutines.delay(700L)
+                    isRefreshing = false
+                }
+            }
+        },
+        topPadding = 10.dp,
         modifier = Modifier.fillMaxSize(),
     ) {
         LazyColumn(
             state = lazyListState,
-            contentPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = bottomInset + 16.dp),
         ) {
             item(
                 key = "filter",
                 contentType = CONTENT_TYPE_HEADER,
             ) {
-                Row {
-                    Spacer(Modifier.width(12.dp))
-                    FilterChip(
-                        label = { Text(stringResource(R.string.songs)) },
-                        selected = true,
-                        colors = FilterChipDefaults.filterChipColors(containerColor = MaterialTheme.colorScheme.surface),
-                        onClick = onDeselect,
-                        shape = RoundedCornerShape(16.dp),
-                        leadingIcon = {
+                ChipsRow(
+                    chips =
+                        listOf(
+                            SongFilter.LIKED to stringResource(R.string.filter_liked),
+                            SongFilter.LIBRARY to stringResource(R.string.filter_library),
+                            SongFilter.UPLOADED to stringResource(R.string.filter_uploaded),
+                            SongFilter.DOWNLOADED to stringResource(R.string.filter_downloaded),
+                        ),
+                    currentValue = filter,
+                    onValueUpdate = {
+                        filter = it
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            if (filteredSongs.isNotEmpty()) {
+                item(
+                    key = "apple_play_shuffle_bar",
+                    contentType = CONTENT_TYPE_HEADER,
+                ) {
+                    val playInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                    val shuffleInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(pillBg)
+                                .clickable(
+                                    interactionSource = playInteraction,
+                                    indication = null,
+                                ) {
+                                    playerConnection.playQueue(
+                                        ListQueue(
+                                            title = queueAllSongsStr,
+                                            items = filteredSongs.map { it.toMediaItem() },
+                                        ),
+                                    )
+                                },
+                            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        ) {
                             Icon(
-                                painter = painterResource(R.drawable.close),
-                                contentDescription = "",
+                                imageVector = com.songfy.ui.icons.SongfyIcons.Play,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
                             )
-                        },
-                    )
-                    ChipsRow(
-                        chips =
-                            listOf(
-                                SongFilter.LIKED to stringResource(R.string.filter_liked),
-                                SongFilter.LIBRARY to stringResource(R.string.filter_library),
-                                SongFilter.UPLOADED to stringResource(R.string.filter_uploaded),
-                                SongFilter.DOWNLOADED to stringResource(R.string.filter_downloaded),
-                            ),
-                        currentValue = filter,
-                        onValueUpdate = {
-                            filter = it
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.play),
+                                color = MaterialTheme.colorScheme.primary,
+                                fontSize = 15.5.sp,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(pillBg)
+                                .clickable(
+                                    interactionSource = shuffleInteraction,
+                                    indication = null,
+                                ) {
+                                    playerConnection.playQueue(
+                                        ListQueue(
+                                            title = queueAllSongsStr,
+                                            items = filteredSongs.shuffled().map { it.toMediaItem() },
+                                        ),
+                                    )
+                                },
+                            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = com.songfy.ui.icons.SongfyIcons.Shuffle,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.shuffle),
+                                color = MaterialTheme.colorScheme.primary,
+                                fontSize = 15.5.sp,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -476,14 +573,19 @@ fun LibrarySongsScreen(
                                 }
                             }.animateItem(),
                 )
+                androidx.compose.material3.HorizontalDivider(
+                    modifier = Modifier.padding(start = 72.dp, end = 16.dp),
+                    thickness = 0.5.dp,
+                    color = dividerColor,
+                )
             }
         }
 
-        // Show upload FAB when on UPLOADED filter, shuffle FAB otherwise
+        // Show upload FAB only when on UPLOADED filter (Shuffle is in top Play/Shuffle bar)
         HideOnScrollFAB(
-            visible = if (filter == SongFilter.UPLOADED) true else filteredSongs.isNotEmpty(),
+            visible = filter == SongFilter.UPLOADED,
             lazyListState = lazyListState,
-            icon = if (filter == SongFilter.UPLOADED) R.drawable.upload else R.drawable.shuffle,
+            icon = R.drawable.upload,
             onClick = {
                 if (filter == SongFilter.UPLOADED) {
                     filePickerLauncher.launch(

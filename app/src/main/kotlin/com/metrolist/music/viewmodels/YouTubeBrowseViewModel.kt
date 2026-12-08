@@ -35,22 +35,37 @@ constructor(
     private val params = savedStateHandle.get<String>("params")
 
     val result = MutableStateFlow<BrowseResult?>(null)
+    val isRefreshing = MutableStateFlow(false)
 
     init {
+        viewModelScope.launch { fetchBrowse() }
+    }
+
+    fun refresh() {
+        if (isRefreshing.value) return
         viewModelScope.launch {
-            val hideExplicit = context.dataStore.get(HideExplicitKey, false)
-            val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
-            val hideYoutubeShorts = context.dataStore.get(HideYoutubeShortsKey, false)
-            YouTube
-                .browse(browseId, params)
-                .onSuccess {
-                    result.value = it
-                        .filterExplicit(hideExplicit)
-                        .filterVideoSongs(hideVideoSongs)
-                        .filterYoutubeShorts(hideYoutubeShorts)
-                }.onFailure {
-                    reportException(it)
-                }
+            isRefreshing.value = true
+            try {
+                fetchBrowse()
+            } finally {
+                isRefreshing.value = false
+            }
         }
+    }
+
+    private suspend fun fetchBrowse() {
+        val hideExplicit = context.dataStore.get(HideExplicitKey, false)
+        val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
+        val hideYoutubeShorts = context.dataStore.get(HideYoutubeShortsKey, false)
+        YouTube
+            .browse(browseId, params)
+            .onSuccess {
+                result.value = it
+                    .filterExplicit(hideExplicit)
+                    .filterVideoSongs(hideVideoSongs)
+                    .filterYoutubeShorts(hideYoutubeShorts)
+            }.onFailure {
+                reportException(it)
+            }
     }
 }

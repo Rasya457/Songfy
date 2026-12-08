@@ -71,6 +71,7 @@ import com.metrolist.music.playback.queues.YouTubeQueue
 import com.metrolist.music.ui.component.IconButton
 import com.metrolist.music.ui.component.LocalMenuState
 import com.metrolist.music.ui.component.NavigationTitle
+import com.metrolist.music.ui.component.SongfyPullToRefreshBox
 import com.metrolist.music.ui.component.YouTubeGridItem
 import com.metrolist.music.ui.component.YouTubeListItem
 import com.metrolist.music.ui.component.shimmer.GridItemPlaceHolder
@@ -210,6 +211,12 @@ fun ChartsScreen(
                     }
                 }
             } else {
+                SongfyPullToRefreshBox(
+                    isRefreshing = isLoading && chartsPage != null,
+                    onRefresh = viewModel::loadCharts,
+                    topPadding = 10.dp,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
                 LazyColumn(
                     state = lazyListState,
                     contentPadding =
@@ -371,6 +378,7 @@ fun ChartsScreen(
                             }
                         }
                     }
+                }
                 }
             }
         }

@@ -144,7 +144,7 @@ fun PlayerSettings(
 
     val (highResFloatOutput, onHighResFloatOutputChange) = rememberPreference(
         key = HighResFloatOutputKey,
-        defaultValue = true
+        defaultValue = false
     )
 
     val (enableGoogleCast, onEnableGoogleCastChange) = rememberPreference(

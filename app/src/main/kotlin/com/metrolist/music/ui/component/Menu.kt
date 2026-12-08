@@ -31,7 +31,8 @@ import androidx.compose.ui.unit.sp
 
 @Composable
 fun Material3MenuGroup(
-    items: List<Material3MenuItemData>
+    items: List<Material3MenuItemData>,
+    showDivider: Boolean = true,
 ) {
     if (items.isEmpty()) return
     val contentColor = LocalContentColor.current
@@ -41,11 +42,13 @@ fun Material3MenuGroup(
         items.forEach { item ->
             Material3MenuItemRow(item = item)
         }
-        HorizontalDivider(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-            thickness = 0.5.dp,
-            color = contentColor.copy(alpha = 0.14f),
-        )
+        if (showDivider) {
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                thickness = 0.5.dp,
+                color = contentColor.copy(alpha = 0.14f),
+            )
+        }
     }
 }
 
@@ -66,12 +69,12 @@ private fun Material3MenuItemRow(
                 enabled = item.onClick != null,
                 onClick = { item.onClick?.invoke() },
             )
-            .padding(horizontal = 12.dp, vertical = 11.dp),
+            .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         item.icon?.let { icon ->
             icon()
-            Spacer(modifier = Modifier.width(14.dp))
+            Spacer(modifier = Modifier.width(12.dp))
         }
 
         Column(
@@ -79,7 +82,7 @@ private fun Material3MenuItemRow(
         ) {
             ProvideTextStyle(
                 MaterialTheme.typography.titleSmall.copy(
-                    fontSize = 15.sp,
+                    fontSize = 14.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = contentColor,
                 ),
@@ -91,7 +94,7 @@ private fun Material3MenuItemRow(
                 Spacer(modifier = Modifier.height(1.dp))
                 ProvideTextStyle(
                     MaterialTheme.typography.bodySmall.copy(
-                        fontSize = 12.5.sp,
+                        fontSize = 12.sp,
                         color = contentColor.copy(alpha = 0.62f),
                     ),
                 ) {

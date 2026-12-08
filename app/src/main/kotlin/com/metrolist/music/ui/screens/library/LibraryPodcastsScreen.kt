@@ -175,39 +175,20 @@ fun LibraryPodcastsScreen(
                     },
                 ),
     ) {
-        // Chip row header — same pattern as LibrarySongsScreen
+        val bottomInset = LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding()
+        val podcastPadding = androidx.compose.foundation.layout.PaddingValues(bottom = bottomInset + 16.dp)
         val chipsHeader = @Composable {
-            Row {
-                Spacer(Modifier.width(12.dp))
-                FilterChip(
-                    label = { Text(stringResource(R.string.filter_podcasts)) },
-                    selected = true,
-                    colors =
-                        FilterChipDefaults.filterChipColors(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                        ),
-                    onClick = onDeselect,
-                    shape = RoundedCornerShape(16.dp),
-                    border = null,
-                    leadingIcon = {
-                        Icon(
-                            painter = painterResource(R.drawable.close),
-                            contentDescription = stringResource(R.string.close_chip),
-                        )
-                    },
-                )
-                ChipsRow(
-                    chips =
-                        listOf(
-                            PodcastFilter.EPISODES to stringResource(R.string.filter_episodes),
-                            PodcastFilter.CHANNELS to stringResource(R.string.filter_channels),
-                            PodcastFilter.DOWNLOADED to stringResource(R.string.filter_downloaded),
-                        ),
-                    currentValue = podcastFilter,
-                    onValueUpdate = { podcastFilter = it },
-                    modifier = Modifier.weight(1f),
-                )
-            }
+            ChipsRow(
+                chips =
+                    listOf(
+                        PodcastFilter.EPISODES to stringResource(R.string.filter_episodes),
+                        PodcastFilter.CHANNELS to stringResource(R.string.filter_channels),
+                        PodcastFilter.DOWNLOADED to stringResource(R.string.filter_downloaded),
+                    ),
+                currentValue = podcastFilter,
+                onValueUpdate = { podcastFilter = it },
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
 
         when (podcastFilter) {
@@ -215,7 +196,7 @@ fun LibraryPodcastsScreen(
             PodcastFilter.EPISODES -> {
                 LazyColumn(
                     state = lazyListState,
-                    contentPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues(),
+                    contentPadding = podcastPadding,
                 ) {
                     item(key = "filter", contentType = CONTENT_TYPE_HEADER) {
                         chipsHeader()
@@ -277,7 +258,7 @@ fun LibraryPodcastsScreen(
             PodcastFilter.CHANNELS -> {
                 LazyColumn(
                     state = lazyListState,
-                    contentPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues(),
+                    contentPadding = podcastPadding,
                 ) {
                     item(key = "filter", contentType = CONTENT_TYPE_HEADER) {
                         chipsHeader()
@@ -345,7 +326,7 @@ fun LibraryPodcastsScreen(
             PodcastFilter.DOWNLOADED -> {
                 LazyColumn(
                     state = lazyListState,
-                    contentPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues(),
+                    contentPadding = podcastPadding,
                 ) {
                     item(key = "filter", contentType = CONTENT_TYPE_HEADER) {
                         chipsHeader()

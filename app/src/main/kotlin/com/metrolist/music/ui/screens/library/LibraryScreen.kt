@@ -194,6 +194,13 @@ fun LibraryScreen(
         recentPlaylists + recentAlbums
     }
 
+    val availableTileIds = remember(allRecentTiles, favoriteTile) {
+        buildSet {
+            add(favoriteTile.id)
+            allRecentTiles.forEach { add(it.id) }
+        }
+    }
+
     val quickTiles = remember(pinnedIds, allRecentTiles, favoriteTile) {
         val allById = buildMap {
             put(favoriteTile.id, favoriteTile)
@@ -208,17 +215,19 @@ fun LibraryScreen(
     }
 
     val togglePin: (LibraryItemTile) -> Unit = { tile ->
-        val updated = if (tile.id in pinnedIds) {
-            pinnedIds - tile.id
-        } else if (pinnedIds.size >= MAX_PINNED_ITEMS) {
+        // Drop stale/deleted item IDs before checking the 6-pin limit so ghost pins never block new ones.
+        val activePinnedIds = pinnedIds.filter { it in availableTileIds }.distinct()
+        val updated = if (tile.id in activePinnedIds) {
+            activePinnedIds - tile.id
+        } else if (activePinnedIds.size >= MAX_PINNED_ITEMS) {
             Toast.makeText(
                 context,
                 "Pin penuh (maks $MAX_PINNED_ITEMS). Lepas pin salah satu item di atas dulu.",
                 Toast.LENGTH_SHORT,
             ).show()
-            pinnedIds
+            activePinnedIds
         } else {
-            pinnedIds + tile.id
+            activePinnedIds + tile.id
         }
         if (updated != pinnedIds) {
             pinnedIds = updated
@@ -294,6 +303,7 @@ fun LibraryScreen(
     }
 
     val libraryBackdrop = rememberLayerBackdrop()
+    val useBackdrop = com.songfy.ui.rememberShouldUseBackdrop()
 
     Box(
         modifier = Modifier
@@ -308,7 +318,7 @@ fun LibraryScreen(
             label = "librarySectionTransition",
             modifier = Modifier
                 .fillMaxSize()
-                .layerBackdrop(libraryBackdrop),
+                .then(if (useBackdrop) Modifier.layerBackdrop(libraryBackdrop) else Modifier),
         ) { section ->
             if (section == null) {
                 LazyColumn(
@@ -568,16 +578,16 @@ fun LibraryScreen(
                 }
 
                 val subHeader = @Composable {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .statusBarsPadding()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .padding(top = 4.dp, bottom = 4.dp),
                     ) {
                         val backInteraction = remember { MutableInteractionSource() }
                         Row(
                             modifier = Modifier
+                                .padding(start = 8.dp)
                                 .applePressScale(backInteraction, pressedScale = 0.94f)
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable(
@@ -586,31 +596,32 @@ fun LibraryScreen(
                                 ) {
                                     activeSectionName = null
                                 }
-                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.arrow_back),
                                 contentDescription = "Back to Library",
-                                tint = primaryText,
-                                modifier = Modifier.size(22.dp),
+                                tint = themeAccent,
+                                modifier = Modifier.size(20.dp),
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = "Library",
-                                color = primaryText,
+                                color = themeAccent,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Medium,
                             )
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = sectionTitle,
                             color = primaryText,
-                            fontSize = 20.sp,
+                            fontSize = 32.sp,
                             fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.6).sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
                         )
                     }
                 }
@@ -684,7 +695,7 @@ fun LibraryScreen(
             )
         }
         androidx.compose.runtime.CompositionLocalProvider(
-            LocalSongfyBackdrop provides libraryBackdrop,
+            LocalSongfyBackdrop provides if (useBackdrop) libraryBackdrop else null,
         ) {
             PlaylistGlassPopupMenu(
                 expanded = showOverflowMenu && activeSection == null,

@@ -6,11 +6,22 @@
 package com.metrolist.music.ui.screens.library
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.unit.sp
+import com.metrolist.music.ui.component.applePressScale
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -75,6 +86,8 @@ import com.metrolist.music.ui.component.LibrarySearchHeader
 import com.metrolist.music.ui.component.LibraryAlbumGridItem
 import com.metrolist.music.ui.component.LibraryAlbumListItem
 import com.metrolist.music.ui.component.LocalMenuState
+import com.metrolist.music.ui.component.SongfyPullToRefreshBox
+import kotlinx.coroutines.launch
 import com.metrolist.music.ui.component.SortHeader
 import com.metrolist.music.utils.rememberEnumPreference
 import com.metrolist.music.utils.rememberPreference
@@ -249,14 +262,31 @@ fun LibraryAlbumsScreen(
         }
     }
 
-    Box(
+    val bottomInset = LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding()
+    val isDark = com.songfy.ui.isSongfyDarkTheme()
+    val dividerColor = if (isDark) androidx.compose.ui.graphics.Color.White.copy(alpha = 0.10f) else androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.07f)
+    var isRefreshing by remember { mutableStateOf(false) }
+
+    SongfyPullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = {
+            if (!isRefreshing) {
+                coroutineScope.launch {
+                    isRefreshing = true
+                    viewModel.sync()
+                    kotlinx.coroutines.delay(700L)
+                    isRefreshing = false
+                }
+            }
+        },
+        topPadding = 10.dp,
         modifier = Modifier.fillMaxSize(),
     ) {
         when (viewType) {
             LibraryViewType.LIST -> {
                 LazyColumn(
                     state = lazyListState,
-                    contentPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues(),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = bottomInset + 16.dp),
                 ) {
                     item(
                         key = "filter",
@@ -296,9 +326,12 @@ fun LibraryAlbumsScreen(
                                 album = album,
                                 isActive = album.id == mediaMetadata?.album?.id,
                                 isPlaying = isPlaying,
-                                modifier =
-                                    Modifier
-                                        .animateItem(),
+                                modifier = Modifier.animateItem(),
+                            )
+                            androidx.compose.material3.HorizontalDivider(
+                                modifier = Modifier.padding(start = 72.dp, end = 16.dp),
+                                thickness = 0.5.dp,
+                                color = dividerColor,
                             )
                         }
                     }
@@ -308,11 +341,9 @@ fun LibraryAlbumsScreen(
             LibraryViewType.GRID -> {
                 LazyVerticalGrid(
                     state = lazyGridState,
-                    columns =
-                        GridCells.Adaptive(
-                            minSize = GridThumbnailHeight + if (gridItemSize == GridItemSize.BIG) 24.dp else (-24).dp,
-                        ),
-                    contentPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues(),
+                    columns = GridCells.Fixed(2),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = bottomInset + 16.dp),
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(14.dp),
                 ) {
                     item(
                         key = "filter",
@@ -349,20 +380,93 @@ fun LibraryAlbumsScreen(
                             key = { it.id },
                             contentType = { CONTENT_TYPE_ALBUM },
                         ) { album ->
-                            LibraryAlbumGridItem(
-                                menuState = menuState,
-                                coroutineScope = coroutineScope,
+                            val idx = albums.indexOf(album)
+                            val startPad = if (idx % 2 == 0) 16.dp else 0.dp
+                            val endPad = if (idx % 2 == 1) 16.dp else 0.dp
+                            AppleLibraryAlbumCard(
                                 album = album,
                                 isActive = album.id == mediaMetadata?.album?.id,
-                                isPlaying = isPlaying,
-                                modifier =
-                                    Modifier
-                                        .animateItem(),
+                                isDark = isDark,
+                                onClick = { navController.navigate("album/${album.id}") },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    menuState.show {
+                                        com.metrolist.music.ui.menu.AlbumMenu(
+                                            originalAlbum = album,
+                                            onDismiss = menuState::dismiss,
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .padding(start = startPad, end = endPad, top = 8.dp, bottom = 10.dp)
+                                    .animateItem(),
                             )
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun AppleLibraryAlbumCard(
+    album: com.metrolist.music.db.entities.Album,
+    isActive: Boolean,
+    isDark: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
+    val borderColor = if (isDark) androidx.compose.ui.graphics.Color.White.copy(alpha = 0.11f) else androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.08f)
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .applePressScale(interaction, pressedScale = 0.96f)
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(shape)
+                .background(MaterialTheme.colorScheme.surfaceContainer)
+                .border(0.75.dp, borderColor, shape),
+        ) {
+            coil3.compose.AsyncImage(
+                model = album.album.thumbnailUrl,
+                contentDescription = album.album.title,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = album.album.title,
+            fontSize = 14.5.sp,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+            color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        )
+        val artistLine = album.artists.joinToString(", ") { it.name }
+        if (artistLine.isNotBlank()) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = artistLine,
+                fontSize = 12.5.sp,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.60f),
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
         }
     }
 }

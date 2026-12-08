@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -64,105 +65,90 @@ fun YouTubeArtistMenu(
     val isPinned by database.speedDialDao.isPinned(artist.id).collectAsStateWithLifecycle(initialValue = false)
     val coroutineScope = rememberCoroutineScope()
 
-    YouTubeListItem(
-        item = artist,
-        trailingContent = {},
-    )
-
-    HorizontalDivider()
-
-    Spacer(modifier = Modifier.height(12.dp))
-
-    val configuration = LocalConfiguration.current
-    val isPortrait = configuration.orientation == Configuration.ORIENTATION_PORTRAIT
-
     LazyColumn(
-        contentPadding = PaddingValues(
-            start = 0.dp,
-            top = 0.dp,
-            end = 0.dp,
-            bottom = 8.dp + WindowInsets.systemBars.asPaddingValues().calculateBottomPadding(),
-        ),
+        contentPadding = PaddingValues(vertical = 2.dp),
     ) {
         item {
-            NewActionGrid(
-                actions = buildList {
-                    if (!isGuest) {
-                        artist.radioEndpoint?.let { watchEndpoint ->
-                            add(
-                                NewAction(
-                                    icon = {
-                                        Icon(
-                                            painter = painterResource(R.drawable.radio),
-                                            contentDescription = null,
-                                            modifier = Modifier.size(28.dp),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    },
-                                    text = stringResource(R.string.start_radio),
-                                    onClick = {
-                                        playerConnection.playQueue(YouTubeQueue(watchEndpoint))
-                                        onDismiss()
-                                    }
-                                )
-                            )
-                        }
+            val topActions = buildList {
+                if (!isGuest) {
+                    artist.radioEndpoint?.let { watchEndpoint ->
+                        add(
+                            NewAction(
+                                icon = {
+                                    Icon(
+                                        painter = painterResource(R.drawable.radio),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(22.dp),
+                                        tint = LocalContentColor.current,
+                                    )
+                                },
+                                text = stringResource(R.string.start_radio),
+                                onClick = {
+                                    playerConnection.playQueue(YouTubeQueue(watchEndpoint))
+                                    onDismiss()
+                                },
+                            ),
+                        )
                     }
+                }
 
-                    add(
-                        NewAction(
-                            icon = {
-                                Icon(
-                                    painter = painterResource(if (isPinned) R.drawable.remove else R.drawable.add),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(28.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            },
-                            text = if (isPinned) stringResource(R.string.unpin) else stringResource(R.string.pin),
-                            onClick = {
-                                coroutineScope.launch(Dispatchers.IO) {
-                                    if (isPinned) {
-                                        database.speedDialDao.delete(artist.id)
-                                    } else {
-                                        database.speedDialDao.insert(SpeedDialItem.fromYTItem(artist))
-                                    }
+                add(
+                    NewAction(
+                        icon = {
+                            Icon(
+                                painter = painterResource(if (isPinned) R.drawable.remove else R.drawable.add),
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp),
+                                tint = LocalContentColor.current,
+                            )
+                        },
+                        text = if (isPinned) stringResource(R.string.unpin) else stringResource(R.string.pin),
+                        onClick = {
+                            coroutineScope.launch(Dispatchers.IO) {
+                                if (isPinned) {
+                                    database.speedDialDao.delete(artist.id)
+                                } else {
+                                    database.speedDialDao.insert(SpeedDialItem.fromYTItem(artist))
                                 }
-                                onDismiss()
                             }
-                        )
-                    )
+                            onDismiss()
+                        },
+                    ),
+                )
 
-                    add(
-                        NewAction(
-                            icon = {
-                                Icon(
-                                    painter = painterResource(R.drawable.share),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(28.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            },
-                            text = stringResource(R.string.share),
-                            onClick = {
-                                val intent = Intent().apply {
-                                    action = Intent.ACTION_SEND
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, com.metrolist.music.utils.SongfyLinks.fromYouTubeUrl(artist.shareLink))
-                                }
-                                context.startActivity(Intent.createChooser(intent, null))
-                                onDismiss()
+                add(
+                    NewAction(
+                        icon = {
+                            Icon(
+                                painter = painterResource(R.drawable.share),
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp),
+                                tint = LocalContentColor.current,
+                            )
+                        },
+                        text = stringResource(R.string.share),
+                        onClick = {
+                            val intent = Intent().apply {
+                                action = Intent.ACTION_SEND
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, com.metrolist.music.utils.SongfyLinks.fromYouTubeUrl(artist.shareLink))
                             }
-                        )
-                    )
-                },
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 16.dp),
-                columns = if (isGuest) 1 else 3
+                            context.startActivity(Intent.createChooser(intent, null))
+                            onDismiss()
+                        },
+                    ),
+                )
+            }
+            NewActionGrid(
+                actions = topActions,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                columns = topActions.size.coerceIn(1, 3),
             )
         }
 
         item {
             Material3MenuGroup(
+                showDivider = false,
                 items = listOf(
                     Material3MenuItemData(
                         title = {
@@ -175,7 +161,7 @@ fun YouTubeArtistMenu(
                                         R.drawable.subscribed
                                     } else {
                                         R.drawable.subscribe
-                                    }
+                                    },
                                 ),
                                 contentDescription = null,
                             )
@@ -192,13 +178,13 @@ fun YouTubeArtistMenu(
                                             name = ArtistNameAliases.resolve(artist.id, artist.title),
                                             channelId = artist.channelId,
                                             thumbnailUrl = artist.thumbnail,
-                                        ).toggleLike()
+                                        ).toggleLike(),
                                     )
                                 }
                             }
-                        }
-                    )
-                )
+                        },
+                    ),
+                ),
             )
         }
     }

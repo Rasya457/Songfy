@@ -302,6 +302,13 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent?): Boolean {
+        if (ev?.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+            com.metrolist.music.ui.component.MenuAnchorTracker.recordTouchDown(ev.x, ev.y)
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
     override fun onStart() {
         super.onStart()
         // Request notification permission on Android 13+
@@ -818,9 +825,42 @@ class MainActivity : FragmentActivity() {
                         canScroll = { false },
                     )
 
+                var returnToPlayerPushedId by rememberSaveable { mutableStateOf<String?>(null) }
+                var returnToPlayerOriginId by rememberSaveable { mutableStateOf<String?>(null) }
+                var lastObservedNavEntryId by rememberSaveable { mutableStateOf<String?>(null) }
+
+                LaunchedEffect(playerBottomSheetState.isExpanded) {
+                    if (playerBottomSheetState.isExpanded) {
+                        playerBottomSheetState.pendingReturnToPlayer = false
+                        returnToPlayerPushedId = null
+                        returnToPlayerOriginId = null
+                    }
+                }
+
                 // Navigation tracking
                 LaunchedEffect(navBackStackEntry) {
                     liquidNavState.expand()
+
+                    val currentEntryId = navBackStackEntry?.id
+                    val prevEntryId = lastObservedNavEntryId
+                    if (currentEntryId != null && currentEntryId != prevEntryId) {
+                        if (playerBottomSheetState.pendingReturnToPlayer && prevEntryId != null) {
+                            returnToPlayerPushedId = currentEntryId
+                            returnToPlayerOriginId = prevEntryId
+                            playerBottomSheetState.pendingReturnToPlayer = false
+                        } else if (returnToPlayerPushedId != null &&
+                            prevEntryId == returnToPlayerPushedId &&
+                            currentEntryId == returnToPlayerOriginId
+                        ) {
+                            returnToPlayerPushedId = null
+                            returnToPlayerOriginId = null
+                            playerBottomSheetState.expandSoft()
+                        }
+                        lastObservedNavEntryId = currentEntryId
+                    } else if (currentEntryId != null && prevEntryId == null) {
+                        lastObservedNavEntryId = currentEntryId
+                    }
+
                     if (inSearchScreen) {
                         val searchQuery =
                             SearchRoutes.decodeQuery(
@@ -847,7 +887,8 @@ class MainActivity : FragmentActivity() {
 
                     // Collapse player when navigating to equalizer
                     if (navBackStackEntry?.destination?.route == "equalizer" &&
-                        playerBottomSheetState.isExpanded
+                        playerBottomSheetState.isExpanded &&
+                        !playerBottomSheetState.isNavigatingFromSheet
                     ) {
                         playerBottomSheetState.collapseSoft()
                     }
@@ -1123,6 +1164,8 @@ class MainActivity : FragmentActivity() {
                                                 topAppBarScrollBehavior.state.resetHeightOffset()
                                             }
                                         } else {
+                                            returnToPlayerPushedId = null
+                                            returnToPlayerOriginId = null
                                             navController.navigate(screen.route) {
                                                 popUpTo(navController.graph.startDestinationId) {
                                                     saveState = true
@@ -1244,6 +1287,8 @@ class MainActivity : FragmentActivity() {
                                                 topAppBarScrollBehavior.state.resetHeightOffset()
                                             }
                                         } else {
+                                            returnToPlayerPushedId = null
+                                            returnToPlayerOriginId = null
                                             navController.navigate(screen.route) {
                                                 popUpTo(navController.graph.startDestinationId) {
                                                     saveState = true
@@ -1309,7 +1354,10 @@ class MainActivity : FragmentActivity() {
                                         },
                                     enterTransition = {
                                         val targetRouteIndex = routeIndexMap[targetState.destination.route] ?: -1
-                                        if (reducedMotion) {
+                                        if (playerBottomSheetState.isExpanded || playerBottomSheetState.isNavigatingFromSheet) {
+                                            // Now Playing collapses vertically in lockstep; skip horizontal slide to prevent dual-axis stutter
+                                            fadeIn(tween(100))
+                                        } else if (reducedMotion) {
                                             fadeIn(tween(150))
                                         } else if (targetRouteIndex == -1) {
                                             slideInHorizontally(iosPushSpring) { it }
@@ -1320,7 +1368,9 @@ class MainActivity : FragmentActivity() {
                                     },
                                     exitTransition = {
                                         val targetRouteIndex = routeIndexMap[targetState.destination.route] ?: -1
-                                        if (reducedMotion) {
+                                        if (playerBottomSheetState.isExpanded || playerBottomSheetState.isNavigatingFromSheet) {
+                                            fadeOut(tween(90))
+                                        } else if (reducedMotion) {
                                             fadeOut(tween(150))
                                         } else if (targetRouteIndex == -1) {
                                             slideOutHorizontally(iosPushSpring) { -(it * 0.3f).toInt() } +
@@ -1482,7 +1532,10 @@ class MainActivity : FragmentActivity() {
         val isListenLink = pathSegments.firstOrNull() == "listen" || uri.host?.equals("listen", ignoreCase = true) == true
         if (!listenCode.isNullOrBlank() && isListenLink) {
             val username = dataStore.get(ListenTogetherUsernameKey, "").ifBlank { "Guest" }
-            listenTogetherManager.joinRoom(listenCode, username)
+            listenTogetherManager.joinRoom(listenCode.trim().uppercase(), username)
+            navController.navigate(Screens.ListenTogether.route) {
+                launchSingleTop = true
+            }
             return
         }
 

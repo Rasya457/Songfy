@@ -68,9 +68,7 @@ import androidx.lifecycle.SavedStateHandle
 import com.metrolist.music.LocalNavController
 import com.metrolist.innertube.YouTube.SearchFilter.Companion.FILTER_ALBUM
 import com.metrolist.innertube.YouTube.SearchFilter.Companion.FILTER_ARTIST
-import com.metrolist.innertube.YouTube.SearchFilter.Companion.FILTER_COMMUNITY_PLAYLIST
 import com.metrolist.innertube.YouTube.SearchFilter.Companion.FILTER_EPISODE
-import com.metrolist.innertube.YouTube.SearchFilter.Companion.FILTER_FEATURED_PLAYLIST
 import com.metrolist.innertube.YouTube.SearchFilter.Companion.FILTER_PODCAST
 import com.metrolist.innertube.YouTube.SearchFilter.Companion.FILTER_PROFILE
 import com.metrolist.innertube.YouTube.SearchFilter.Companion.FILTER_SONG
@@ -103,6 +101,7 @@ import com.metrolist.music.ui.component.EmptyPlaceholder
 import com.metrolist.music.ui.component.HideOnScrollFAB
 import com.metrolist.music.ui.component.LocalMenuState
 import com.metrolist.music.ui.component.NavigationTitle
+import com.metrolist.music.ui.component.SongfyPullToRefreshBox
 import com.metrolist.music.ui.component.YouTubeListItem
 import com.metrolist.music.ui.component.shimmer.ListItemPlaceHolder
 import com.metrolist.music.ui.component.shimmer.ShimmerHost
@@ -212,6 +211,7 @@ fun OnlineSearchResult(
     }
 
     val searchFilter by viewModel.filter.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val searchSummary = viewModel.summaryPage
     val itemsPage by remember(searchFilter) {
         derivedStateOf {
@@ -473,8 +473,6 @@ fun OnlineSearchResult(
                         listOf(
                             FILTER_ALBUM to stringResource(R.string.filter_albums),
                             FILTER_ARTIST to stringResource(R.string.filter_artists),
-                            FILTER_COMMUNITY_PLAYLIST to stringResource(R.string.filter_community_playlists),
-                            FILTER_FEATURED_PLAYLIST to stringResource(R.string.filter_featured_playlists),
                             FILTER_PODCAST to stringResource(R.string.filter_podcasts),
                             FILTER_EPISODE to stringResource(R.string.filter_episodes),
                             FILTER_PROFILE to stringResource(R.string.filter_profiles),
@@ -494,9 +492,15 @@ fun OnlineSearchResult(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
+                SongfyPullToRefreshBox(
+                    isRefreshing = isRefreshing,
+                    onRefresh = viewModel::refresh,
+                    topPadding = 10.dp,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                ) {
                 LazyColumn(
                     state = lazyListState,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxSize(),
                 ) {
                     if (searchFilter == null) {
                         searchSummary?.summaries?.forEach { summary ->
@@ -559,6 +563,7 @@ fun OnlineSearchResult(
                     item(key = "bottom_spacer") {
                         Spacer(modifier = Modifier.height(MiniPlayerHeight + MiniPlayerBottomSpacing + NavigationBarHeight))
                     }
+                }
                 }
             }
             if (isSearchFocused) {

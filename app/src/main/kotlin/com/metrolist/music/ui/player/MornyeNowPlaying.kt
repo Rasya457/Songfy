@@ -11,6 +11,7 @@ package com.metrolist.music.ui.player
 
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -39,6 +40,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import com.metrolist.music.ui.utils.CoverBlurHelper
+import com.metrolist.music.ui.utils.CoverPalette
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -101,6 +103,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -113,6 +116,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -120,6 +124,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -134,10 +139,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
@@ -153,6 +163,7 @@ import coil3.request.allowHardware
 import coil3.request.crossfade
 import com.metrolist.music.LocalDatabase
 import com.metrolist.music.LocalDownloadUtil
+import com.metrolist.music.LocalListenTogetherManager
 import com.metrolist.music.LocalNavController
 import com.metrolist.music.LocalPlayerConnection
 import com.metrolist.music.R
@@ -203,15 +214,20 @@ import com.metrolist.music.ui.component.BottomSheetState
 import com.metrolist.music.ui.component.LocalLiquidNavState
 import com.metrolist.music.ui.component.CastAudioDialog
 import com.metrolist.music.ui.component.LocalBottomSheetPageState
+import com.metrolist.music.ui.component.KaraokeLine
+import com.metrolist.music.ui.component.LYRIC_SWITCH_LEAD_MS
 import com.metrolist.music.ui.component.LyricsOffsetDialog
 import com.metrolist.music.ui.component.PlayerSheetMotion
 import com.metrolist.music.ui.component.PlayerSleepTimerDialog
 import com.metrolist.music.ui.component.PlayerSliderTrack
 import com.metrolist.music.ui.component.SongfyStyledSlider
 import com.metrolist.music.ui.component.artworkShapeFor
+import com.metrolist.music.ui.component.buildEffectiveKaraokeWords
+import com.metrolist.music.ui.component.findActiveLyricIndex
 import com.metrolist.music.ui.component.ShareLyricsSheet
 import com.metrolist.music.ui.component.SongOptionsMenu
 import com.metrolist.music.ui.component.SyncedLyricsView
+import kotlinx.coroutines.isActive
 import com.metrolist.music.ui.menu.AddToPlaylistDialog
 import com.metrolist.music.ui.utils.ShowMediaInfo
 import com.songfy.ui.icons.SongfyIconStyle
@@ -308,6 +324,21 @@ fun MornyeNowPlaying(
     val bottomSheetPageState = LocalBottomSheetPageState.current
     val context = LocalContext.current
     val database = LocalDatabase.current
+    val listenTogetherManager = LocalListenTogetherManager.current
+    val ltRoomState by (
+        listenTogetherManager?.roomState
+            ?: remember { kotlinx.coroutines.flow.MutableStateFlow(null) }
+    ).collectAsStateWithLifecycle()
+    val requesterName = remember(mediaMetadata?.id, mediaMetadata?.suggestedBy, ltRoomState) {
+        if (ltRoomState == null) {
+            null
+        } else {
+            mediaMetadata?.suggestedBy?.takeIf { it.isNotBlank() }
+                ?: ltRoomState?.currentTrack
+                    ?.takeIf { it.id == mediaMetadata?.id && it.suggestedBy.isNotBlank() }
+                    ?.suggestedBy
+        }
+    }
     val coroutineScope = rememberCoroutineScope()
     val navController = LocalNavController.current
     val downloadUtil = LocalDownloadUtil.current
@@ -413,8 +444,27 @@ fun MornyeNowPlaying(
 
     val closeInteraction = remember { MutableInteractionSource() }
     val artTitleInteraction = remember { MutableInteractionSource() }
-    val artworkAccent = MaterialTheme.colorScheme.primary
-    val artworkSecondary = MaterialTheme.colorScheme.tertiary
+    var rawCoverPalette by remember { mutableStateOf(CoverPalette()) }
+    val artworkAccent by animateColorAsState(
+        targetValue = rawCoverPalette.primary,
+        animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+        label = "artworkAccent",
+    )
+    val artworkSecondary by animateColorAsState(
+        targetValue = rawCoverPalette.secondary,
+        animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+        label = "artworkSecondary",
+    )
+    val artworkTertiary by animateColorAsState(
+        targetValue = rawCoverPalette.tertiary,
+        animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+        label = "artworkTertiary",
+    )
+    val artworkDeep by animateColorAsState(
+        targetValue = rawCoverPalette.deep,
+        animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+        label = "artworkDeep",
+    )
 
     LaunchedEffect(mediaMetadata?.id, currentLyrics) {
         if (mediaMetadata != null && currentLyrics == null) {
@@ -452,10 +502,17 @@ fun MornyeNowPlaying(
         if (url.isNullOrBlank()) {
             currentBlurredBitmap = null
             previousBlurredBitmap = null
+            rawCoverPalette = CoverPalette()
             return@LaunchedEffect
         }
+        CoverBlurHelper.getCachedPalette(url)?.let { rawCoverPalette = it }
         val fastCached = CoverBlurHelper.getCached(url)
-        val targetBitmap = fastCached ?: CoverBlurHelper.getOrComputeBlur(context, url)
+        val targetBitmap = if (fastCached != null && CoverBlurHelper.getCachedPalette(url) != null) {
+            fastCached
+        } else {
+            CoverBlurHelper.getOrComputeBlur(context, url)
+        }
+        CoverBlurHelper.getCachedPalette(url)?.let { rawCoverPalette = it }
         if (targetBitmap != null && targetBitmap != currentBlurredBitmap) {
             if (currentBlurredBitmap != null) {
                 previousBlurredBitmap = currentBlurredBitmap
@@ -557,6 +614,42 @@ fun MornyeNowPlaying(
         lyricsCache.put(id, parsed)
         parsedLyrics = parsed
     }
+
+    // 60/120Hz sub-frame position interpolator for the 1-line Now Playing karaoke preview.
+    // Runs only while in PLAYER mode with parsed lyrics so it uses zero work when collapsed or in full lyrics.
+    var previewSmoothPosMs by remember(parsedLyrics) { mutableLongStateOf(positionState.longValue) }
+    var previewActiveIndex by remember(parsedLyrics) { mutableIntStateOf(-1) }
+    val previewIsPlayingState = rememberUpdatedState(isPlaying)
+    LaunchedEffect(parsedLyrics, isPlayerMode, state.isCollapsed) {
+        if (!isPlayerMode || state.isCollapsed || parsedLyrics.isEmpty()) {
+            previewActiveIndex = if (parsedLyrics.isEmpty()) -1 else findActiveLyricIndex(
+                parsedLyrics,
+                positionState.longValue + LYRIC_SWITCH_LEAD_MS,
+            )
+            return@LaunchedEffect
+        }
+        var lastRawPos = positionState.longValue
+        var lastWallMs = System.currentTimeMillis()
+        while (isActive) {
+            withFrameNanos {
+                val raw = positionState.longValue
+                val now = System.currentTimeMillis()
+                if (raw != lastRawPos) {
+                    lastRawPos = raw
+                    lastWallMs = now
+                }
+                val interpolated = if (previewIsPlayingState.value) {
+                    lastRawPos + (now - lastWallMs).coerceIn(0L, 450L)
+                } else {
+                    lastRawPos
+                }
+                previewSmoothPosMs = interpolated
+                val idx = findActiveLyricIndex(parsedLyrics, interpolated + LYRIC_SWITCH_LEAD_MS)
+                if (idx != previewActiveIndex) previewActiveIndex = idx
+            }
+        }
+    }
+    val previewPositionProvider: () -> Long = remember(parsedLyrics) { { previewSmoothPosMs } }
 
     // Clear cached lines when song changes while keeping showTranslation enabled
     LaunchedEffect(mediaMetadata?.id) {
@@ -693,7 +786,19 @@ fun MornyeNowPlaying(
     )
 
     // Combined overlay progress and blur radius for floating menus & dialogs
-    val overlayAnimProgress = maxOf(menuAnimProgress, castAnimProgress, offsetDialogAnimProgress)
+    var suppressMenuOverlayForNav by remember { mutableStateOf(false) }
+    LaunchedEffect(showSongOptionsMenu) {
+        if (showSongOptionsMenu) {
+            suppressMenuOverlayForNav = false
+        }
+    }
+    LaunchedEffect(state.isExpanded) {
+        if (state.isExpanded) {
+            suppressMenuOverlayForNav = false
+        }
+    }
+    val effectiveMenuOverlayProgress = if (suppressMenuOverlayForNav) 0f else menuAnimProgress
+    val overlayAnimProgress = maxOf(effectiveMenuOverlayProgress, castAnimProgress, offsetDialogAnimProgress)
     val overlayBlurRadius = (overlayAnimProgress * 25f).dp
 
     val showOverlayAndControls by remember(state, morphToMiniPlayer) {
@@ -703,6 +808,8 @@ fun MornyeNowPlaying(
     // Do NOT drawRect(Color.Black) here: LayerBackdrop composites onDraw directly onto screen,
     // which previously painted solid black over Home throughout the entire collapse animation.
     val nowPlayingBackdrop = rememberLayerBackdrop()
+    val useNowPlayingBackdrop = com.songfy.ui.rememberShouldUseBackdrop() &&
+        ((!suppressMenuOverlayForNav && (showSongOptionsMenu || menuAnimProgress > 0.001f)) || castAnimProgress > 0.001f || offsetDialogAnimProgress > 0.001f)
 
     BoxWithConstraints(
         modifier = modifier.fillMaxSize(),
@@ -713,7 +820,7 @@ fun MornyeNowPlaying(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .layerBackdrop(nowPlayingBackdrop),
+                .then(if (useNowPlayingBackdrop) Modifier.layerBackdrop(nowPlayingBackdrop) else Modifier),
         ) {
         // ── Layer 1: Pure black base (fades out immediately on collapse so no black flash appears over Home) ──
         Box(
@@ -754,14 +861,14 @@ fun MornyeNowPlaying(
             }
 
             PlayerBackgroundStyle.COLOR -> {
-                val topTint = androidx.compose.ui.graphics.lerp(Color(0xFF121318), artworkAccent, 0.46f)
-                val bottomTint = androidx.compose.ui.graphics.lerp(Color(0xFF0B0C10), artworkAccent, 0.24f)
+                val topTint = androidx.compose.ui.graphics.lerp(artworkDeep, artworkAccent, 0.72f)
+                val midTint = androidx.compose.ui.graphics.lerp(artworkDeep, artworkSecondary, 0.56f)
                 Box(
                     modifier = bgFadeModifier.background(
                         Brush.verticalGradient(
                             0.0f to topTint,
-                            0.65f to bottomTint,
-                            1.0f to Color(0xFF0A0A0E),
+                            0.55f to midTint,
+                            1.0f to artworkDeep,
                         ),
                     ),
                 )
@@ -773,6 +880,17 @@ fun MornyeNowPlaying(
                 val prevBmp = previousBlurredBitmap
                 val currBmp = currentBlurredBitmap
 
+                // Fallback cover-colored base before blur bitmap finishes loading
+                Box(
+                    modifier = bgFadeModifier.background(
+                        Brush.verticalGradient(
+                            0.0f to artworkAccent.copy(alpha = 0.65f),
+                            0.55f to artworkSecondary.copy(alpha = 0.72f),
+                            1.0f to artworkDeep,
+                        ),
+                    ),
+                )
+
                 if (prevBmp != null && !prevBmp.isRecycled) {
                     Image(
                         bitmap = prevBmp.asImageBitmap(),
@@ -780,7 +898,7 @@ fun MornyeNowPlaying(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxSize()
-                            .scale(if (isTransparentTheme) 1.12f else 1.05f)
+                            .scale(1.18f)
                             .graphicsLayer {
                                 val p = if (morphToMiniPlayer) state.progress.coerceIn(0f, 1f) else 1f
                                 alpha = if (!morphToMiniPlayer) {
@@ -800,7 +918,7 @@ fun MornyeNowPlaying(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .fillMaxSize()
-                            .scale(if (isTransparentTheme) 1.12f else 1.05f)
+                            .scale(1.18f)
                             .graphicsLayer {
                                 val p = if (morphToMiniPlayer) state.progress.coerceIn(0f, 1f) else 1f
                                 val bgFade = if (!morphToMiniPlayer) {
@@ -814,19 +932,20 @@ fun MornyeNowPlaying(
                             },
                     )
                 }
-                // Contrast / translucent veil overlay
+                // Full-bleed creamy blur veil: keeps cover colors flowing smoothly all the way to the bottom (BitChord style)
                 Box(
                     modifier = bgFadeModifier.background(
                         if (isTransparentTheme) {
                             Brush.verticalGradient(
-                                0.0f to Color(0xFF0D0D12).copy(alpha = 0.50f),
-                                0.55f to Color(0xFF0A0A0F).copy(alpha = 0.66f),
-                                1.0f to Color(0xFF07070A).copy(alpha = 0.78f),
+                                0.0f to artworkDeep.copy(alpha = 0.34f),
+                                0.55f to artworkDeep.copy(alpha = 0.52f),
+                                1.0f to artworkDeep.copy(alpha = 0.70f),
                             )
                         } else {
                             Brush.verticalGradient(
-                                0.0f to Color.Black.copy(alpha = 0.40f),
-                                1.0f to Color.Black.copy(alpha = 0.40f),
+                                0.0f to Color.Black.copy(alpha = 0.16f),
+                                0.50f to artworkDeep.copy(alpha = 0.34f),
+                                1.0f to artworkDeep.copy(alpha = 0.58f),
                             )
                         },
                     ),
@@ -835,9 +954,9 @@ fun MornyeNowPlaying(
                     Box(
                         modifier = bgFadeModifier.background(
                             Brush.linearGradient(
-                                0.0f to Color.White.copy(alpha = 0.09f),
+                                0.0f to Color.White.copy(alpha = 0.10f),
                                 0.45f to Color.Transparent,
-                                1.0f to artworkAccent.copy(alpha = 0.08f),
+                                1.0f to artworkAccent.copy(alpha = 0.14f),
                             ),
                         ),
                     )
@@ -848,89 +967,89 @@ fun MornyeNowPlaying(
                 Box(
                     modifier = bgFadeModifier.background(
                         Brush.verticalGradient(
-                            0.0f to artworkAccent.copy(alpha = 0.85f),
-                            0.45f to artworkSecondary.copy(alpha = 0.70f),
-                            1.0f to Color.Black,
+                            0.0f to artworkAccent,
+                            0.45f to artworkSecondary,
+                            0.82f to artworkTertiary.copy(alpha = 0.72f),
+                            1.0f to artworkDeep,
                         ),
                     ),
                 )
+                Box(modifier = bgFadeModifier.background(Color.Black.copy(alpha = 0.18f)))
             }
 
             PlayerBackgroundStyle.GLOW -> {
-                val glowBase = androidx.compose.ui.graphics.lerp(Color(0xFF0C0E14), artworkAccent, 0.16f)
                 Canvas(modifier = bgFadeModifier) {
-                    drawRect(color = glowBase)
+                    drawRect(color = artworkDeep)
                     val phase = artworkPulse.value
                     val topOrbCenter = Offset(
-                        x = size.width * (0.30f + phase * 0.28f),
-                        y = size.height * (0.24f + sin(phase * Math.PI.toFloat()) * 0.04f),
+                        x = size.width * (0.28f + phase * 0.34f),
+                        y = size.height * (0.22f + sin(phase * Math.PI.toFloat()) * 0.05f),
                     )
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                artworkAccent.copy(alpha = 0.62f),
-                                artworkAccent.copy(alpha = 0.24f),
+                                artworkAccent.copy(alpha = 0.78f),
+                                artworkAccent.copy(alpha = 0.32f),
                                 Color.Transparent,
                             ),
                             center = topOrbCenter,
-                            radius = size.maxDimension * 0.58f,
+                            radius = size.maxDimension * 0.62f,
                         ),
-                        radius = size.maxDimension * 0.58f,
+                        radius = size.maxDimension * 0.62f,
                         center = topOrbCenter,
                     )
                     val bottomOrbCenter = Offset(
-                        x = size.width * (0.76f - phase * 0.26f),
-                        y = size.height * 0.72f,
+                        x = size.width * (0.76f - phase * 0.30f),
+                        y = size.height * 0.78f,
                     )
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                artworkSecondary.copy(alpha = 0.52f),
-                                artworkSecondary.copy(alpha = 0.16f),
+                                artworkSecondary.copy(alpha = 0.72f),
+                                artworkTertiary.copy(alpha = 0.24f),
                                 Color.Transparent,
                             ),
                             center = bottomOrbCenter,
-                            radius = size.maxDimension * 0.56f,
+                            radius = size.maxDimension * 0.60f,
                         ),
-                        radius = size.maxDimension * 0.56f,
+                        radius = size.maxDimension * 0.60f,
                         center = bottomOrbCenter,
                     )
+                    drawRect(color = Color.Black.copy(alpha = 0.16f))
                 }
             }
 
             PlayerBackgroundStyle.MESH -> {
-                val meshMid = MaterialTheme.colorScheme.secondary
-                val meshBase = androidx.compose.ui.graphics.lerp(Color(0xFF0D0D12), artworkAccent, 0.18f)
                 Canvas(modifier = bgFadeModifier) {
-                    drawRect(color = meshBase)
+                    drawRect(color = artworkDeep)
                     val phase = artworkPulse.value
                     val angle = phase * Math.PI.toFloat()
                     val nodes = listOf(
                         Triple(
-                            Offset(size.width * (0.18f + 0.14f * sin(angle)), size.height * 0.18f),
-                            artworkAccent.copy(alpha = 0.68f),
+                            Offset(size.width * (0.16f + 0.16f * sin(angle)), size.height * 0.16f),
+                            artworkAccent.copy(alpha = 0.85f),
+                            size.maxDimension * 0.62f,
+                        ),
+                        Triple(
+                            Offset(size.width * (0.86f - 0.14f * sin(angle)), size.height * 0.32f),
+                            artworkSecondary.copy(alpha = 0.78f),
                             size.maxDimension * 0.58f,
                         ),
                         Triple(
-                            Offset(size.width * (0.86f - 0.12f * sin(angle)), size.height * 0.30f),
-                            artworkSecondary.copy(alpha = 0.60f),
-                            size.maxDimension * 0.54f,
+                            Offset(size.width * (0.22f + 0.12f * sin(angle)), size.height * 0.76f),
+                            artworkTertiary.copy(alpha = 0.76f),
+                            size.maxDimension * 0.60f,
                         ),
                         Triple(
-                            Offset(size.width * (0.24f + 0.10f * sin(angle)), size.height * 0.78f),
-                            meshMid.copy(alpha = 0.54f),
+                            Offset(size.width * (0.82f - 0.16f * sin(angle)), size.height * 0.88f),
+                            artworkAccent.copy(alpha = 0.64f),
                             size.maxDimension * 0.56f,
-                        ),
-                        Triple(
-                            Offset(size.width * (0.80f - 0.14f * sin(angle)), size.height * 0.86f),
-                            artworkAccent.copy(alpha = 0.45f),
-                            size.maxDimension * 0.50f,
                         ),
                     )
                     nodes.forEach { (center, color, radius) ->
                         drawCircle(
                             brush = Brush.radialGradient(
-                                colors = listOf(color, color.copy(alpha = color.alpha * 0.35f), Color.Transparent),
+                                colors = listOf(color, color.copy(alpha = color.alpha * 0.38f), Color.Transparent),
                                 center = center,
                                 radius = radius,
                             ),
@@ -938,8 +1057,7 @@ fun MornyeNowPlaying(
                             center = center,
                         )
                     }
-                    // Soft dark scrim to keep white controls crisp on bright album palettes
-                    drawRect(color = Color.Black.copy(alpha = 0.24f))
+                    drawRect(color = Color.Black.copy(alpha = 0.22f))
                 }
             }
         }
@@ -960,22 +1078,39 @@ fun MornyeNowPlaying(
                     },
             ) {
                 val phase = artworkPulse.value
-                val center = Offset(
+                val topCenter = Offset(
                     x = size.width * (0.25f + phase * 0.5f),
-                    y = size.height * (0.27f + sin(phase * Math.PI.toFloat()) * 0.035f),
+                    y = size.height * (0.24f + sin(phase * Math.PI.toFloat()) * 0.035f),
                 )
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            artworkAccent.copy(alpha = 0.32f),
-                            artworkSecondary.copy(alpha = 0.12f),
+                            artworkAccent.copy(alpha = 0.28f),
+                            artworkSecondary.copy(alpha = 0.10f),
                             Color.Transparent,
                         ),
-                        center = center,
-                        radius = size.minDimension * 0.56f,
+                        center = topCenter,
+                        radius = size.minDimension * 0.62f,
                     ),
-                    radius = size.minDimension * 0.56f,
-                    center = center,
+                    radius = size.minDimension * 0.62f,
+                    center = topCenter,
+                )
+                val bottomCenter = Offset(
+                    x = size.width * (0.75f - phase * 0.45f),
+                    y = size.height * 0.82f,
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            artworkTertiary.copy(alpha = 0.24f),
+                            artworkSecondary.copy(alpha = 0.08f),
+                            Color.Transparent,
+                        ),
+                        center = bottomCenter,
+                        radius = size.minDimension * 0.65f,
+                    ),
+                    radius = size.minDimension * 0.65f,
+                    center = bottomCenter,
                 )
             }
         }
@@ -1601,6 +1736,33 @@ fun MornyeNowPlaying(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (!requesterName.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(if (compact) 4.dp else 6.dp))
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.14f))
+                                    .border(0.6.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                                    .padding(horizontal = 9.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.group),
+                                    contentDescription = null,
+                                    tint = Color.White.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(12.dp),
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "Direquest oleh $requesterName",
+                                    color = Color.White.copy(alpha = 0.90f),
+                                    fontSize = if (compact) 11.sp else 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
 
                     Spacer(modifier = Modifier.width(10.dp))
@@ -1653,71 +1815,87 @@ fun MornyeNowPlaying(
 
                 Spacer(modifier = Modifier.height(if (compact) 6.dp else 18.dp))
 
-                // Single-line lyrics preview — reactive with exact same animation in portrait & landscape
+                // Single-line lyrics preview — matches SyncedLyricsView karaoke sweep + trailing ">" affordance
                 val arrivingSoonText = stringResource(R.string.lyrics_arriving_soon)
                 val arrivingSoonId = if (Locale.getDefault().language == "in" ||
                     Locale.getDefault().language == "id") "Kata-katanya segera tiba" else arrivingSoonText
-                val previewState by remember(parsedLyrics) {
-                    derivedStateOf {
-                        if (parsedLyrics.isEmpty()) {
-                            -1 to arrivingSoonId
-                        } else {
-                            val pos = positionState.longValue + 60L
-                            val idx = parsedLyrics.indexOfFirst { pos in it.startMs..it.endMs }
-                                .takeIf { it >= 0 }
-                                ?: parsedLyrics.indexOfLast { pos >= it.startMs }
-                            val text = parsedLyrics.getOrNull(idx)?.text?.takeIf { it.isNotBlank() }
-                            if (text == null) -1 to arrivingSoonId else idx to text
-                        }
-                    }
-                }
+                val activePreviewLine = parsedLyrics.getOrNull(previewActiveIndex)?.takeIf { it.text.isNotBlank() }
+                val previewKey = if (activePreviewLine != null) previewActiveIndex else -1
                 val previewEasing = remember {
                     androidx.compose.animation.core.CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
                 }
                 val previewHeight = with(androidx.compose.ui.platform.LocalDensity.current) {
-                    (if (compact) 36.sp else 44.sp).toDp()
+                    (if (compact) 38.sp else 46.sp).toDp()
                 }
+                val previewTextStyle = LocalTextStyle.current.copy(
+                    fontSize = if (compact) 14.5.sp else 17.sp,
+                    lineHeight = if (compact) 18.sp else 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Start,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    lineHeightStyle = LineHeightStyle(
+                        alignment = LineHeightStyle.Alignment.Center,
+                        trim = LineHeightStyle.Trim.Both,
+                    ),
+                )
 
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(previewHeight),
+                        .height(previewHeight)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) {
+                            onModeChange(NowPlayingMode.LYRICS)
+                        },
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     AnimatedContent(
-                        targetState = previewState,
+                        targetState = previewKey,
                         transitionSpec = {
                             (
                                 androidx.compose.animation.slideInVertically(
-                                    tween(700, easing = previewEasing),
-                                ) { it / 2 } + fadeIn(tween(550, delayMillis = 120, easing = previewEasing))
+                                    tween(520, easing = previewEasing),
+                                ) { it / 2 } + fadeIn(tween(420, delayMillis = 80, easing = previewEasing))
                                 ) togetherWith (
                                 androidx.compose.animation.slideOutVertically(
-                                    tween(600, easing = previewEasing),
-                                ) { -it / 2 } + fadeOut(tween(380, easing = previewEasing))
+                                    tween(440, easing = previewEasing),
+                                ) { -it / 2 } + fadeOut(tween(300, easing = previewEasing))
                                 )
                         },
                         label = "lyricsPreview",
-                    ) { (_, text) ->
-                        Text(
-                            text = text,
-                            color = Color.White.copy(alpha = 0.88f),
-                            fontSize = if (compact) 14.5.sp else 17.sp,
-                            lineHeight = if (compact) 18.sp else 22.sp,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Start,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = hPad)
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                ) {
-                                    onModeChange(NowPlayingMode.LYRICS)
-                                },
-                        )
+                    ) { lineIdx ->
+                        val line = parsedLyrics.getOrNull(lineIdx)?.takeIf { it.text.isNotBlank() }
+                        val effectiveWords = remember(line?.text, line?.words, line?.startMs, line?.endMs) {
+                            if (line != null) buildEffectiveKaraokeWords(line) else emptyList()
+                        }
+                        if (line != null && effectiveWords.isNotEmpty()) {
+                            KaraokeLine(
+                                text = line.text,
+                                words = effectiveWords,
+                                textStyle = previewTextStyle,
+                                positionProvider = previewPositionProvider,
+                                dimAlpha = 0.38f,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = hPad),
+                            )
+                        } else {
+                            val fallbackText = line?.text ?: arrivingSoonId
+                            Text(
+                                text = fallbackText,
+                                color = Color.White.copy(alpha = 0.82f),
+                                style = previewTextStyle,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = hPad),
+                            )
+                        }
                     }
                 }
             }
@@ -1965,7 +2143,7 @@ fun MornyeNowPlaying(
             )
         }
 
-        CompositionLocalProvider(LocalSongfyBackdrop provides nowPlayingBackdrop) {
+        CompositionLocalProvider(LocalSongfyBackdrop provides if (useNowPlayingBackdrop) nowPlayingBackdrop else null) {
             if (castAnimProgress > 0.005f) {
                 CastAudioDialog(
                     animProgress = castAnimProgress,
@@ -1991,7 +2169,7 @@ fun MornyeNowPlaying(
             }
 
             // Floating 3-dots Menu Popover with Liquid Glass & screen blur
-            if (menuAnimProgress > 0.005f && mediaMetadata != null) {
+            if (!suppressMenuOverlayForNav && menuAnimProgress > 0.005f && mediaMetadata != null) {
                 val meta = mediaMetadata!!
                 val isDownloaded = download?.state == Download.STATE_COMPLETED
                 val isCached = currentSong?.song?.dateDownload != null || runCatching {
@@ -2058,7 +2236,10 @@ fun MornyeNowPlaying(
                             }
                             "album" -> {
                                 val albumId = meta.album?.id
+                                    ?: currentSong?.album?.id
+                                    ?: currentSong?.song?.albumId
                                 if (!albumId.isNullOrBlank()) {
+                                    suppressMenuOverlayForNav = true
                                     state.collapseSoftAndThen {
                                         navController.navigate("album/$albumId") { launchSingleTop = true }
                                     }
@@ -2067,8 +2248,10 @@ fun MornyeNowPlaying(
                                 }
                             }
                             "artist" -> {
-                                val artistId = meta.artists.firstOrNull()?.id
+                                val artistId = meta.artists.firstOrNull { !it.id.isNullOrBlank() }?.id
+                                    ?: currentSong?.artists?.firstOrNull { it.id.isNotBlank() }?.id
                                 if (!artistId.isNullOrBlank()) {
+                                    suppressMenuOverlayForNav = true
                                     state.collapseSoftAndThen {
                                         navController.navigate("artist/$artistId") { launchSingleTop = true }
                                     }
@@ -2080,6 +2263,7 @@ fun MornyeNowPlaying(
                                 showSleepTimerDialog = true
                             }
                             "equalizer" -> {
+                                suppressMenuOverlayForNav = true
                                 state.collapseSoftAndThen {
                                     navController.navigate("equalizer") { launchSingleTop = true }
                                 }

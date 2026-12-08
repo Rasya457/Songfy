@@ -503,6 +503,7 @@ fun AutoPlaylistScreen(
     val headerCoverUrl = cover.customCoverUrl ?: songs?.firstOrNull()?.song?.thumbnailUrl
     val coverPalette = rememberPlaylistCoverColors(headerCoverUrl)
     val backdrop = rememberLayerBackdrop()
+    val useBackdrop = com.songfy.ui.rememberShouldUseBackdrop()
 
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val pullRefreshState = rememberPullToRefreshState()
@@ -528,7 +529,7 @@ fun AutoPlaylistScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .layerBackdrop(backdrop),
+                    .then(if (useBackdrop) Modifier.layerBackdrop(backdrop) else Modifier),
             ) {
                 PlaylistDynamicBackground(
                     coverUrl = headerCoverUrl,
@@ -745,7 +746,7 @@ fun AutoPlaylistScreen(
             }
         }
 
-        CompositionLocalProvider(LocalSongfyBackdrop provides backdrop) {
+        CompositionLocalProvider(LocalSongfyBackdrop provides if (useBackdrop) backdrop else null) {
             PlaylistFloatingTopBar(
                 title = playlist,
                 showTitle = showTopTitle,

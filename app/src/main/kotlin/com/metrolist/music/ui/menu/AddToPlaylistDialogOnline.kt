@@ -50,6 +50,8 @@ import com.metrolist.music.models.ItemsPage
 import com.metrolist.music.models.toMediaMetadata
 import com.metrolist.music.ui.component.CreatePlaylistDialog
 import com.metrolist.music.ui.component.DefaultDialog
+import com.metrolist.music.ui.component.GoogleLoginRequiredDialog
+import com.metrolist.music.ui.component.rememberIsGoogleSignedIn
 import com.metrolist.music.ui.component.ListDialog
 import com.metrolist.music.ui.component.ListItem
 import com.metrolist.music.ui.component.PlaylistListItem
@@ -103,6 +105,7 @@ fun AddToPlaylistDialogOnline(
     viewModel: PlaylistsViewModel = hiltViewModel()
 ) {
     val database = LocalDatabase.current
+    val isLoggedIn = rememberIsGoogleSignedIn()
     val coroutineScope = rememberCoroutineScope()
     val viewStateMap = remember { mutableStateMapOf<String, ItemsPage?>() }
     val (addToPlaylistPosition) = rememberEnumPreference(
@@ -159,6 +162,10 @@ fun AddToPlaylistDialogOnline(
     }
 
     if (isVisible) {
+        if (!isLoggedIn) {
+            GoogleLoginRequiredDialog(onDismiss = onDismiss)
+            return
+        }
         ListDialog(
             onDismiss = onDismiss
         ) {

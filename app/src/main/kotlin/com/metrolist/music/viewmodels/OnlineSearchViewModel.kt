@@ -14,6 +14,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.metrolist.innertube.YouTube
+import com.metrolist.innertube.models.PlaylistItem
 import com.metrolist.innertube.models.SongItem
 import com.metrolist.innertube.models.YTItem
 import com.metrolist.innertube.models.filterExplicit
@@ -48,6 +49,7 @@ constructor(
     val filter = MutableStateFlow<YouTube.SearchFilter?>(null)
     var summaryPage by mutableStateOf<SearchSummaryPage?>(null)
     val viewStateMap = mutableStateMapOf<String, ItemsPage?>()
+    val isRefreshing = MutableStateFlow(false)
 
     private suspend fun resolveSearchMetadata(items: List<YTItem>): List<YTItem> =
         coroutineScope {
@@ -94,11 +96,16 @@ constructor(
                     val resolvedItems = resolveSearchMetadata(page.summaries.flatMap { it.items })
                     var offset = 0
                     val resolvedSummaries =
-                        page.summaries.map { summary ->
+                        page.summaries.mapNotNull { summary ->
                             val nextOffset = offset + summary.items.size
-                            val resolvedSummary = summary.copy(items = resolvedItems.subList(offset, nextOffset))
+                            val summarySlice = resolvedItems.subList(offset, nextOffset)
                             offset = nextOffset
-                            resolvedSummary
+                            val titleLower = summary.title.lowercase()
+                            if (titleLower.contains("playlist") || titleLower.contains("community") || titleLower.contains("komunitas")) {
+                                return@mapNotNull null
+                            }
+                            val filteredItems = summarySlice.filterNot { it is PlaylistItem }
+                            if (filteredItems.isEmpty()) null else summary.copy(items = filteredItems)
                         }
                     val resolvedPage = page.copy(summaries = resolvedSummaries)
                     val hideExplicit = context.dataStore.get(HideExplicitKey, false)
@@ -149,6 +156,7 @@ constructor(
                                 viewStateMap[filter.value] =
                                     ItemsPage(
                                         resolvedItems
+                                            .filterNot { it is PlaylistItem }
                                             .distinctBy { it.id }
                                             .filterExplicit(hideExplicit)
                                             .filterVideoSongs(hideVideoSongs)
@@ -160,6 +168,53 @@ constructor(
                             }
                     }
                 }
+            }
+        }
+    }
+
+    fun refresh() {
+        if (isRefreshing.value) return
+        val currentFilter = filter.value
+        viewModelScope.launch {
+            isRefreshing.value = true
+            try {
+                if (currentFilter == null) {
+                    summaryPage = null
+                    loadSummaryPage()
+                } else if (currentFilter == YouTube.SearchFilter.FILTER_EPISODE) {
+                    summaryPage = null
+                    loadSummaryPage()
+                    summaryPage?.let { page ->
+                        val episodes = page.summaries
+                            .firstOrNull { it.title == "Episodes" }
+                            ?.items
+                            .orEmpty()
+                        viewStateMap[currentFilter.value] = ItemsPage(episodes, null)
+                    }
+                } else {
+                    YouTube
+                        .search(query, currentFilter, recordSearchHistory = false)
+                        .onSuccess { result ->
+                            val resolvedItems = resolveSearchMetadata(result.items)
+                            val hideExplicit = context.dataStore.get(HideExplicitKey, false)
+                            val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
+                            val hideYoutubeShorts = context.dataStore.get(HideYoutubeShortsKey, false)
+                            viewStateMap[currentFilter.value] =
+                                ItemsPage(
+                                    resolvedItems
+                                        .filterNot { it is PlaylistItem }
+                                        .distinctBy { it.id }
+                                        .filterExplicit(hideExplicit)
+                                        .filterVideoSongs(hideVideoSongs)
+                                        .filterYoutubeShorts(hideYoutubeShorts),
+                                    result.continuation,
+                                )
+                        }.onFailure {
+                            reportException(it)
+                        }
+                }
+            } finally {
+                isRefreshing.value = false
             }
         }
     }
@@ -180,6 +235,7 @@ constructor(
             val hideVideoSongs = context.dataStore.get(HideVideoSongsKey, false)
             val hideYoutubeShorts = context.dataStore.get(HideYoutubeShortsKey, false)
             val newItems = resolvedItems
+                .filterNot { it is PlaylistItem }
                 .filterExplicit(hideExplicit)
                 .filterVideoSongs(hideVideoSongs)
                 .filterYoutubeShorts(hideYoutubeShorts)

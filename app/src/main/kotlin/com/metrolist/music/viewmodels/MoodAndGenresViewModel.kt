@@ -39,6 +39,7 @@ constructor(
     val categoryThumbnails = MutableStateFlow<Map<String, String>>(emptyMap())
     val replayThumbnail = MutableStateFlow<String?>(null)
     val chartsThumbnail = MutableStateFlow<String?>(null)
+    val isRefreshing = MutableStateFlow(false)
 
     private val prefs by lazy {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -46,13 +47,44 @@ constructor(
 
     init {
         val cacheValid = loadCachedThumbnails()
+        loadAll(forceRefresh = !cacheValid)
+    }
 
+    fun refresh() {
+        if (isRefreshing.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            isRefreshing.value = true
+            try {
+                coroutineScope {
+                    launch { loadReplayThumbnail() }
+                    launch { loadChartsThumbnail() }
+                    launch {
+                        YouTube
+                            .moodAndGenres()
+                            .onSuccess { groups ->
+                                moodAndGenres.value = groups
+                                val items = groups
+                                    .flatMap { it.items }
+                                    .distinctBy { categoryCacheKey(it) }
+                                fetchMissingCategoryThumbnails(items, forceRefresh = false)
+                            }.onFailure {
+                                reportException(it)
+                            }
+                    }
+                }
+            } finally {
+                isRefreshing.value = false
+            }
+        }
+    }
+
+    private fun loadAll(forceRefresh: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
             loadReplayThumbnail()
         }
 
         viewModelScope.launch(Dispatchers.IO) {
-            if (!cacheValid || chartsThumbnail.value.isNullOrBlank()) {
+            if (forceRefresh || chartsThumbnail.value.isNullOrBlank()) {
                 loadChartsThumbnail()
             }
         }
@@ -65,7 +97,7 @@ constructor(
                     val items = groups
                         .flatMap { it.items }
                         .distinctBy { categoryCacheKey(it) }
-                    fetchMissingCategoryThumbnails(items, forceRefresh = !cacheValid)
+                    fetchMissingCategoryThumbnails(items, forceRefresh = forceRefresh)
                 }.onFailure {
                     reportException(it)
                 }

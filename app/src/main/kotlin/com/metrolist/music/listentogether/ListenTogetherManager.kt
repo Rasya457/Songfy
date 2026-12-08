@@ -32,6 +32,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -91,6 +93,7 @@ class ListenTogetherManager
 
         init {
             observePreferences()
+            observeRoomHistory()
         }
 
         private var playerConnection: PlayerConnection? = null
@@ -148,6 +151,34 @@ class ListenTogetherManager
         val role = client.role
         val userId = client.userId
         val pendingJoinRequests = client.pendingJoinRequests
+
+        private val _roomHistory = MutableStateFlow<List<TrackInfo>>(emptyList())
+        val roomHistory: StateFlow<List<TrackInfo>> = _roomHistory.asStateFlow()
+
+        private fun observeRoomHistory() {
+            scope.launch {
+                roomState.collect { state ->
+                    if (state == null) {
+                        _roomHistory.value = emptyList()
+                    } else {
+                        state.currentTrackOrNull?.let { recordRoomTrack(it) }
+                    }
+                }
+            }
+        }
+
+        private fun recordRoomTrack(track: TrackInfo) {
+            if (track.id.isBlank() || track.title.isBlank()) return
+            val existing = _roomHistory.value
+            if (existing.firstOrNull()?.id == track.id) return
+            val updated = buildList {
+                add(track)
+                existing.forEach { item ->
+                    if (item.id != track.id && size < 40) add(item)
+                }
+            }
+            _roomHistory.value = updated
+        }
         val bufferingUsers = client.bufferingUsers
         val logs = client.logs
         val events = client.events
@@ -1856,6 +1887,7 @@ class ListenTogetherManager
                     suggestedBy = metadata.suggestedBy,
                 )
 
+            recordRoomTrack(trackInfo)
             Timber.tag(TAG).d("Sending track change: ${trackInfo.title}, duration: $durationMs")
 
             // Also grab current queue to send along with track change

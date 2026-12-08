@@ -44,6 +44,7 @@ import com.metrolist.music.db.DatabaseDao
 import com.metrolist.music.db.entities.Playlist
 import com.metrolist.music.ui.component.CreatePlaylistDialog
 import com.metrolist.music.ui.component.DefaultDialog
+import com.metrolist.music.ui.component.GoogleLoginRequiredDialog
 import com.metrolist.music.ui.component.ListDialog
 import com.metrolist.music.ui.component.ListItem
 import com.metrolist.music.ui.component.PlaylistListItem
@@ -182,6 +183,10 @@ fun AddToPlaylistDialog(
     }
 
     if (isVisible) {
+        if (!isLoggedIn) {
+            GoogleLoginRequiredDialog(onDismiss = onDismiss)
+            return
+        }
         val dialogShape = RoundedCornerShape(28.dp)
         Dialog(
             onDismissRequest = onDismiss,

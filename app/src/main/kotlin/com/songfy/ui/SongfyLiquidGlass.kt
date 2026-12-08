@@ -144,11 +144,19 @@ fun rememberIsLowTierDevice(): Boolean {
                 am?.getMemoryInfo(info)
                 info.totalMem
             }.getOrDefault(0L)
-            (isLowRam || (totalMemBytes in 1L until 4_600_000_000L)).also {
+            (isLowRam || Build.VERSION.SDK_INT < Build.VERSION_CODES.S || (totalMemBytes in 1L until 4_600_000_000L)).also {
                 cachedIsLowTierDevice = it
             }
         }
     }
+}
+
+@Composable
+fun rememberShouldUseBackdrop(): Boolean {
+    val liquidGlassEnabled = LocalSongfyLiquidGlassEnabled.current
+    val lowTier = rememberIsLowTierDevice()
+    val reducedTransparency = rememberReducedTransparency()
+    return liquidGlassEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !lowTier && !reducedTransparency
 }
 
 /**

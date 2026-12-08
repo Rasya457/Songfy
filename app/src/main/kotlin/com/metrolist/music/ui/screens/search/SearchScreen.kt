@@ -102,6 +102,7 @@ import com.metrolist.music.constants.SearchSource
 import com.metrolist.music.constants.SearchSourceKey
 import com.metrolist.music.db.entities.SearchHistory
 import com.metrolist.music.playback.queues.YouTubeQueue
+import com.metrolist.music.ui.component.SongfyPullToRefreshBox
 import com.metrolist.music.ui.component.applePressScale
 import com.metrolist.music.ui.component.shimmer.ShimmerHost
 import com.metrolist.music.ui.screens.account.AccountViewModel
@@ -151,6 +152,7 @@ fun SearchScreen(
     val isDark = isSongfyDarkTheme()
 
     val moodAndGenresList by moodAndGenresViewModel.moodAndGenres.collectAsStateWithLifecycle()
+    val isRefreshing by moodAndGenresViewModel.isRefreshing.collectAsStateWithLifecycle()
     val categoryThumbnails by moodAndGenresViewModel.categoryThumbnails.collectAsStateWithLifecycle()
     val replayThumbnail by moodAndGenresViewModel.replayThumbnail.collectAsStateWithLifecycle()
     val chartsThumbnail by moodAndGenresViewModel.chartsThumbnail.collectAsStateWithLifecycle()
@@ -502,19 +504,25 @@ fun SearchScreen(
                     }
                 }
             } else {
-                LazyVerticalGrid(
-                    state = gridState,
-                    columns = GridCells.Fixed(2),
-                    contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 4.dp,
-                        bottom = bottomInsetPadding + 24.dp,
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                SongfyPullToRefreshBox(
+                    isRefreshing = isRefreshing,
+                    onRefresh = moodAndGenresViewModel::refresh,
+                    topPadding = 10.dp,
                     modifier = Modifier.fillMaxSize(),
                 ) {
+                    LazyVerticalGrid(
+                        state = gridState,
+                        columns = GridCells.Fixed(2),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 4.dp,
+                            bottom = bottomInsetPadding + 24.dp,
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
                     // Featured Row: Replay (Apple Music sunrise gradient) & Charts
                     item(key = "featured_replay") {
                         AppleBrowseCard(
@@ -618,6 +626,7 @@ fun SearchScreen(
                             )
                         }
                     }
+                }
                 }
             }
         }

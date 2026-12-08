@@ -1331,13 +1331,13 @@ class MusicService :
             val skipSilence = prefs[SkipSilenceKey] ?: false
             val instantSkip = prefs[SkipSilenceInstantKey] ?: false
             silenceProcessor.instantModeEnabled = skipSilence && instantSkip
-            (prefs[AudioTrackPlaybackParamsKey] ?: true) to (prefs[HighResFloatOutputKey] ?: true)
+            (prefs[AudioTrackPlaybackParamsKey] ?: true) to (prefs[HighResFloatOutputKey] ?: false)
         } else {
             runBlocking {
                 val skipSilence = dataStore.get(SkipSilenceKey, false)
                 val instantSkip = dataStore.get(SkipSilenceInstantKey, false)
                 silenceProcessor.instantModeEnabled = skipSilence && instantSkip
-                dataStore.get(AudioTrackPlaybackParamsKey, true) to dataStore.get(HighResFloatOutputKey, true)
+                dataStore.get(AudioTrackPlaybackParamsKey, true) to dataStore.get(HighResFloatOutputKey, false)
             }
         }
 
@@ -3374,6 +3374,15 @@ class MusicService :
                 try {
                     player.pause()
                     Timber.tag(TAG).d("Paused playback due to AudioTrack error")
+
+                    // If 32-bit float output or AudioTrack playback params caused a HAL init failure, disable them automatically.
+                    if (dataStore.get(HighResFloatOutputKey, false)) {
+                        Timber.tag(TAG).w("Disabling HighResFloatOutput after AudioTrack error for device compatibility")
+                        safeDataStoreEdit { it[HighResFloatOutputKey] = false }
+                    } else if (dataStore.get(AudioTrackPlaybackParamsKey, true)) {
+                        Timber.tag(TAG).w("Disabling AudioTrackPlaybackParams after repeat AudioTrack error for device compatibility")
+                        safeDataStoreEdit { it[AudioTrackPlaybackParamsKey] = false }
+                    }
 
                     // Wait longer for audio renderer to settle before retry
                     // This prevents the renderer from continuing to fail in a loop

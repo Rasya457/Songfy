@@ -33,6 +33,12 @@ fun SpotifyImportDialog(
     onDismiss: () -> Unit,
     onImported: (playlistId: String) -> Unit,
 ) {
+    val isSignedIn = rememberIsGoogleSignedIn()
+    if (!isSignedIn) {
+        GoogleLoginRequiredDialog(onDismiss = onDismiss)
+        return
+    }
+
     val context = LocalContext.current
     val database = LocalDatabase.current
     val coroutineScope = rememberCoroutineScope()

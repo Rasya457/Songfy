@@ -235,76 +235,97 @@ fun YouTubeAlbumMenu(
         }
     }
 
-    YouTubeListItem(
-        item = albumItem,
-        badges = {},
-        trailingContent = {
-            IconButton(
-                onClick = {
-                    database.query {
-                        album?.album?.toggleLike()?.let(::update)
-                    }
-                },
-            ) {
-                Icon(
-                    painter = painterResource(if (album?.album?.bookmarkedAt != null) R.drawable.favorite else R.drawable.favorite_border),
-                    tint = if (album?.album?.bookmarkedAt != null) MaterialTheme.colorScheme.error else LocalContentColor.current,
-                    contentDescription = null,
-                )
-            }
-        },
-    )
-
-    HorizontalDivider()
-
-    Spacer(modifier = Modifier.height(12.dp))
-
-    val configuration = LocalConfiguration.current
-    val isPortrait = configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+    val isLiked = album?.album?.bookmarkedAt != null
 
     LazyColumn(
-        contentPadding =
-            PaddingValues(
-                start = 0.dp,
-                top = 0.dp,
-                end = 0.dp,
-                bottom = 8.dp + WindowInsets.systemBars.asPaddingValues().calculateBottomPadding(),
-            ),
+        contentPadding = PaddingValues(vertical = 2.dp),
     ) {
         item {
+            val topActions = buildList {
+                add(
+                    NewAction(
+                        icon = {
+                            Icon(
+                                painter = painterResource(if (isLiked) R.drawable.favorite else R.drawable.favorite_border),
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp),
+                                tint = if (isLiked) MaterialTheme.colorScheme.error else LocalContentColor.current,
+                            )
+                        },
+                        text = stringResource(if (isLiked) R.string.liked else R.string.like),
+                        onClick = {
+                            database.query {
+                                album?.album?.toggleLike()?.let(::update)
+                            }
+                        },
+                    ),
+                )
+                if (!isGuest) {
+                    add(
+                        NewAction(
+                            icon = {
+                                Icon(
+                                    painter = painterResource(R.drawable.shuffle),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(22.dp),
+                                    tint = LocalContentColor.current,
+                                )
+                            },
+                            text = stringResource(R.string.shuffle),
+                            onClick = {
+                                onDismiss()
+                                album?.songs?.let { songs ->
+                                    if (songs.isNotEmpty()) {
+                                        playerConnection.playQueue(YouTubeAlbumRadio(albumItem.playlistId))
+                                    }
+                                }
+                            },
+                        ),
+                    )
+                }
+                add(
+                    NewAction(
+                        icon = {
+                            Icon(
+                                painter = painterResource(R.drawable.share),
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp),
+                                tint = LocalContentColor.current,
+                            )
+                        },
+                        text = stringResource(R.string.share),
+                        onClick = {
+                            onDismiss()
+                            val intent =
+                                Intent().apply {
+                                    action = Intent.ACTION_SEND
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, com.metrolist.music.utils.SongfyLinks.fromYouTubeUrl(albumItem.shareLink))
+                                }
+                            context.startActivity(Intent.createChooser(intent, null))
+                        },
+                    ),
+                )
+            }
             NewActionGrid(
-                actions =
+                actions = topActions,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                columns = topActions.size.coerceIn(1, 3),
+            )
+        }
+        item {
+            Material3MenuGroup(
+                items =
                     listOfNotNull(
                         if (!isGuest) {
-                            NewAction(
+                            Material3MenuItemData(
+                                title = { Text(text = stringResource(R.string.play)) },
                                 icon = {
                                     Icon(
                                         painter = painterResource(R.drawable.play),
                                         contentDescription = null,
-                                        modifier = Modifier.size(28.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 },
-                                text = stringResource(R.string.play),
-                                onClick = {
-                                    onDismiss()
-                                    album?.songs?.let { songs ->
-                                        if (songs.isNotEmpty()) {
-                                            playerConnection.playQueue(YouTubeAlbumRadio(albumItem.playlistId))
-                                        }
-                                    }
-                                },
-                            )
-                            NewAction(
-                                icon = {
-                                    Icon(
-                                        painter = painterResource(R.drawable.shuffle),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(28.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                },
-                                text = stringResource(R.string.shuffle),
                                 onClick = {
                                     onDismiss()
                                     album?.songs?.let { songs ->
@@ -317,40 +338,9 @@ fun YouTubeAlbumMenu(
                         } else {
                             null
                         },
-                        NewAction(
-                            icon = {
-                                Icon(
-                                    painter = painterResource(R.drawable.share),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(28.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            },
-                            text = stringResource(R.string.share),
-                            onClick = {
-                                onDismiss()
-                                val intent =
-                                    Intent().apply {
-                                        action = Intent.ACTION_SEND
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_TEXT, com.metrolist.music.utils.SongfyLinks.fromYouTubeUrl(albumItem.shareLink))
-                                    }
-                                context.startActivity(Intent.createChooser(intent, null))
-                            },
-                        ),
-                    ),
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 16.dp),
-                columns = if (isGuest) 1 else 3,
-            )
-        }
-        item {
-            Material3MenuGroup(
-                items =
-                    listOfNotNull(
                         if (!isGuest) {
                             Material3MenuItemData(
                                 title = { Text(text = stringResource(R.string.play_next)) },
-                                description = { Text(text = stringResource(R.string.play_next_desc)) },
                                 icon = {
                                     Icon(
                                         painter = painterResource(R.drawable.playlist_play),
@@ -371,7 +361,6 @@ fun YouTubeAlbumMenu(
                         if (!isGuest) {
                             Material3MenuItemData(
                                 title = { Text(text = stringResource(R.string.add_to_queue)) },
-                                description = { Text(text = stringResource(R.string.add_to_queue_desc)) },
                                 icon = {
                                     Icon(
                                         painter = painterResource(R.drawable.queue_music),
@@ -391,7 +380,6 @@ fun YouTubeAlbumMenu(
                         },
                         Material3MenuItemData(
                             title = { Text(text = stringResource(R.string.add_to_playlist)) },
-                            description = { Text(text = stringResource(R.string.add_to_playlist_desc)) },
                             icon = {
                                 Icon(
                                     painter = painterResource(R.drawable.playlist_add),
@@ -429,10 +417,9 @@ fun YouTubeAlbumMenu(
             )
         }
 
-        item { Spacer(modifier = Modifier.height(12.dp)) }
-
         item {
             Material3MenuGroup(
+                showDivider = albumItem.artists != null,
                 items =
                     listOf(
                         when (downloadState) {
@@ -467,7 +454,7 @@ fun YouTubeAlbumMenu(
                                     title = { Text(text = stringResource(R.string.downloading)) },
                                     icon = {
                                         CircularProgressIndicator(
-                                            modifier = Modifier.size(24.dp),
+                                            modifier = Modifier.size(22.dp),
                                             strokeWidth = 2.dp,
                                         )
                                     },
@@ -487,7 +474,6 @@ fun YouTubeAlbumMenu(
                             else -> {
                                 Material3MenuItemData(
                                     title = { Text(text = stringResource(R.string.action_download)) },
-                                    description = { Text(text = stringResource(R.string.download_desc)) },
                                     icon = {
                                         Icon(
                                             painter = painterResource(R.drawable.download),
@@ -505,9 +491,9 @@ fun YouTubeAlbumMenu(
         }
 
         albumItem.artists?.let { artists ->
-            item { Spacer(modifier = Modifier.height(12.dp)) }
             item {
                 Material3MenuGroup(
+                    showDivider = false,
                     items =
                         listOf(
                             Material3MenuItemData(

@@ -739,6 +739,7 @@ private fun HomeCoverCard(
         Text(
             text = title,
             fontSize = 14.sp,
+            lineHeight = 18.sp,
             fontWeight = FontWeight.Bold,
             color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
             maxLines = 1,
@@ -752,6 +753,7 @@ private fun HomeCoverCard(
             Text(
                 text = subtitle,
                 fontSize = 12.5.sp,
+                lineHeight = 16.sp,
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.60f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -2094,7 +2096,7 @@ fun HomeScreen(
                                         modifier =
                                             Modifier
                                                 .fillMaxWidth()
-                                                .height((HomeCoverCardSize + 44.dp) * rows + if (rows > 1) 14.dp else 0.dp),
+                                                .height((HomeCoverCardSize + 60.dp) * rows + if (rows > 1) 14.dp else 0.dp),
                                     ) {
                                         items(keepListening.distinctBy { it.id }, key = { "home_keep_listening_${it.id}" }) {
                                             localGridItem(it)

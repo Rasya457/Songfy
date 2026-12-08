@@ -83,6 +83,7 @@ import androidx.palette.graphics.Palette
 import coil3.compose.AsyncImage
 import coil3.imageLoader
 import coil3.request.ImageRequest
+import coil3.request.crossfade
 import coil3.request.allowHardware
 import coil3.toBitmap
 import com.metrolist.music.R
@@ -185,6 +186,9 @@ fun PlaylistDynamicBackground(
     palette: PlaylistCoverPalette,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val isLowTier = com.songfy.ui.rememberIsLowTierDevice()
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -196,18 +200,23 @@ fun PlaylistDynamicBackground(
                 ),
             ),
     ) {
-        if (!coverUrl.isNullOrBlank()) {
+        if (!coverUrl.isNullOrBlank() && !isLowTier && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val downsampledRequest = remember(coverUrl) {
+                ImageRequest.Builder(context)
+                    .data(coverUrl)
+                    .size(120)
+                    .crossfade(true)
+                    .build()
+            }
             AsyncImage(
-                model = coverUrl,
+                model = downsampledRequest,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(420.dp)
                     .alpha(0.32f)
-                    .let { m ->
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) m.blur(48.dp) else m
-                    },
+                    .blur(48.dp),
             )
         }
         Box(
@@ -384,7 +393,7 @@ fun PlaylistFloatingTopBar(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        painter = painterResource(R.drawable.more_vert),
+                        imageVector = com.songfy.ui.icons.SongfyIcons.Ellipsis,
                         contentDescription = null,
                         tint = if (selectedCount > 0) Color.White else Color.White.copy(alpha = 0.4f),
                         modifier = Modifier.size(20.dp),
@@ -443,7 +452,7 @@ fun PlaylistFloatingTopBar(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        painter = painterResource(R.drawable.more_vert),
+                        imageVector = com.songfy.ui.icons.SongfyIcons.Ellipsis,
                         contentDescription = null,
                         tint = Color.White,
                         modifier = Modifier.size(20.dp),

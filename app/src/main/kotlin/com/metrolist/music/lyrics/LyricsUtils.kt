@@ -36,17 +36,18 @@ object LyricsUtils {
     }
 
     fun filterLyricsCreditLines(lyrics: String): String {
-        return lyrics.lines().filter { line ->
-            // Strip leading bracketed/braced content, version tags, and timestamps
-            // Handles [00:00.00], {agent:v1}, {bg}, [bg: ...], v1: etc.
+        val rawLines = lyrics.lines()
+        val filtered = ArrayList<String>(rawLines.size)
+        var i = 0
+        while (i < rawLines.size) {
+            val line = rawLines[i]
             var textContent = line.trim()
-            
-            // Repeatedly strip prefixes while they match common patterns
+
             var stripping = true
             while (stripping) {
                 val prevLength = textContent.length
                 textContent = textContent
-                    .replaceFirst(Regex("^\\[\\d\\d:\\d\\d\\.\\d{2,3}\\]"), "")
+                    .replaceFirst(Regex("^\\[\\d{1,2}:\\d\\d\\.\\d{2,3}\\]"), "")
                     .replaceFirst(Regex("^\\{agent:[^}]+\\}"), "")
                     .replaceFirst(Regex("^\\{bg\\}"), "")
                     .replaceFirst(Regex("^\\[bg:.*\\]"), "")
@@ -56,15 +57,27 @@ object LyricsUtils {
             }
 
             val lowerText = textContent.lowercase(Locale.getDefault())
-            
+
             val isCredit = lowerText.startsWith("synced by") ||
-                    lowerText.startsWith("lyrics by") ||
-                    lowerText.startsWith("music by") ||
-                    lowerText.startsWith("arranged by") ||
-                    (lowerText.startsWith("[") && lowerText.endsWith("]") && lowerText.length < 40 && lowerText.contains("synced by"))
-            
-            !isCredit
-        }.joinToString("\n")
+                lowerText.startsWith("lyrics by") ||
+                lowerText.startsWith("music by") ||
+                lowerText.startsWith("arranged by") ||
+                (lowerText.startsWith("[") && lowerText.endsWith("]") && lowerText.length < 40 && lowerText.contains("synced by"))
+
+            if (isCredit) {
+                // Also drop the attached `<word:start:end|...>` timing continuation line so it never orphans onto another line.
+                val nextLine = rawLines.getOrNull(i + 1)?.trim().orEmpty()
+                if (nextLine.startsWith("<") && nextLine.endsWith(">")) {
+                    i += 2
+                } else {
+                    i++
+                }
+            } else {
+                filtered.add(line)
+                i++
+            }
+        }
+        return filtered.joinToString("\n")
     }
 
     private val KANA_ROMAJI_MAP: Map<String, String> = mapOf(
@@ -748,21 +761,21 @@ object LyricsUtils {
     private fun parseWordTimestamps(data: String): List<WordTimestamp>? {
         if (data.isBlank()) return null
         return try {
-            data.split("|").mapNotNull { wordData ->
+            val chunks = data.split("|")
+            chunks.mapIndexedNotNull { index, wordData ->
                 val parts = wordData.split(":")
                 if (parts.size >= 3) {
                     val text = parts.dropLast(2).joinToString(":")
-                    val startTime = parts[parts.size - 2].toDoubleOrNull() ?: 0.0
-                    val endTime = parts[parts.size - 1].toDoubleOrNull() ?: 0.0
-                    val isLast = wordData == data.split("|").last()
+                    val startTime = parts[parts.size - 2].replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+                    val endTime = (parts[parts.size - 1].replace(',', '.').toDoubleOrNull() ?: startTime).coerceAtLeast(startTime)
                     WordTimestamp(
                         text = text,
                         startTime = startTime,
                         endTime = endTime,
-                        hasTrailingSpace = !isLast
+                        hasTrailingSpace = index < chunks.lastIndex,
                     )
                 } else null
-            }
+            }.takeIf { it.isNotEmpty() }
         } catch (e: Exception) {
             null
         }

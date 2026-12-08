@@ -118,7 +118,7 @@ fun WelcomeAuthScreen(
                 )
 
                 Text(
-                    text = "Masuk untuk menyimpan lagu dan playlist ke cloud, hubungkan YouTube Music, atau mulai langsung sebagai Guest.",
+                    text = "Masuk dengan akun Google (YouTube Music) untuk menyinkronkan playlist, lagu disukai, dan rekomendasi, atau mulai langsung sebagai Guest.",
                     color = secondaryText,
                     fontSize = 14.sp,
                     lineHeight = 20.sp,
@@ -157,19 +157,10 @@ fun WelcomeAuthScreen(
                     )
                 }
 
-                // 1. Primary CTA: Google Sign-In (Songfy Cloud Account)
+                // 1. Unified Primary CTA: Google (YouTube Music) Sign-In
                 val googleInteraction = remember { MutableInteractionSource() }
                 Button(
-                    onClick = {
-                        if (activity != null) {
-                            viewModel.signInWithGoogle(
-                                activity = activity,
-                                autoMigrateGuestData = true,
-                                onSuccess = onFinished,
-                            )
-                        }
-                    },
-                    enabled = !state.isSigningIn && activity != null,
+                    onClick = onOpenYouTubeLogin,
                     interactionSource = googleInteraction,
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = onAccent),
@@ -178,59 +169,13 @@ fun WelcomeAuthScreen(
                         .height(52.dp)
                         .applePressScale(googleInteraction, pressedScale = 0.96f),
                 ) {
-                    if (state.isSigningIn) {
-                        CircularProgressIndicator(
-                            color = onAccent,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text("Menghubungkan Google...", fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
-                    } else {
-                        Icon(
-                            painter = painterResource(R.drawable.login),
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text("Daftar / Masuk dengan Google", fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
-                    }
-                }
-
-                // 2. Secondary CTA: YouTube Music Login
-                val ytmInteraction = remember { MutableInteractionSource() }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .applePressScale(ytmInteraction, pressedScale = 0.96f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(secondaryBg)
-                        .border(0.75.dp, cardBorder, RoundedCornerShape(14.dp))
-                        .clickable(
-                            interactionSource = ytmInteraction,
-                            indication = null,
-                            onClick = onOpenYouTubeLogin,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.play),
-                            contentDescription = null,
-                            tint = primaryText,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = "Login YouTube Music",
-                            color = primaryText,
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
+                    Icon(
+                        painter = painterResource(R.drawable.login),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Masuk dengan Google", fontWeight = FontWeight.Bold, fontSize = 14.5.sp)
                 }
 
                 Row(
@@ -276,7 +221,7 @@ fun WelcomeAuthScreen(
             }
 
             Text(
-                text = "Di mode Guest, lagu & playlist tersimpan lokal di HP. Kamu bisa mendaftar dengan Google kapan saja lewat Settings untuk menyimpan data Guest ke cloud.",
+                text = "Kamu bisa mendengarkan musik langsung sebagai Guest, dan masuk dengan akun Google kapan saja lewat Settings untuk membuat & menyinkronkan playlist.",
                 color = secondaryText,
                 fontSize = 12.sp,
                 lineHeight = 17.sp,

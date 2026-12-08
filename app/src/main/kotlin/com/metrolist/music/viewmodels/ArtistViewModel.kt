@@ -6,6 +6,9 @@
 package com.metrolist.music.viewmodels
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.os.Build
+import android.os.PowerManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -143,9 +146,24 @@ class ArtistViewModel @Inject constructor(
         }
     }
 
+    private fun shouldSkipMotionVideoForSaver(): Boolean {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        if (pm?.isPowerSaveMode == true) return true
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        if (cm != null && cm.isActiveNetworkMetered) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+                cm.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
     fun loadMotionVideoIfNeeded(artistName: String?) {
         val cleaned = artistName?.trim().orEmpty()
         if (cleaned.isEmpty() || cleaned == lastMotionArtistQuery) return
+        if (shouldSkipMotionVideoForSaver()) return
         lastMotionArtistQuery = cleaned
         viewModelScope.launch(Dispatchers.IO) {
             com.metrolist.paxsenix.Paxsenix.init(context)

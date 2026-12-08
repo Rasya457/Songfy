@@ -69,6 +69,9 @@ import com.metrolist.music.ui.component.LibraryArtistListItem
 import com.metrolist.music.ui.component.LibrarySearchEmptyPlaceholder
 import com.metrolist.music.ui.component.LibrarySearchHeader
 import com.metrolist.music.ui.component.LocalMenuState
+import com.metrolist.music.ui.component.SongfyPullToRefreshBox
+import androidx.compose.runtime.remember
+import kotlinx.coroutines.launch
 import com.metrolist.music.ui.component.SortHeader
 import com.metrolist.music.utils.rememberEnumPreference
 import com.metrolist.music.utils.rememberPreference
@@ -228,14 +231,31 @@ fun LibraryArtistsScreen(
         }
     }
 
-    Box(
+    val bottomInset = LocalPlayerAwareWindowInsets.current.asPaddingValues().calculateBottomPadding()
+    val isDark = com.songfy.ui.isSongfyDarkTheme()
+    val dividerColor = if (isDark) androidx.compose.ui.graphics.Color.White.copy(alpha = 0.10f) else androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.07f)
+    var isRefreshing by remember { mutableStateOf(false) }
+
+    SongfyPullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = {
+            if (!isRefreshing) {
+                coroutineScope.launch {
+                    isRefreshing = true
+                    viewModel.sync()
+                    kotlinx.coroutines.delay(700L)
+                    isRefreshing = false
+                }
+            }
+        },
+        topPadding = 10.dp,
         modifier = Modifier.fillMaxSize(),
     ) {
         when (viewType) {
             LibraryViewType.LIST ->
                 LazyColumn(
                     state = lazyListState,
-                    contentPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues(),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = bottomInset + 16.dp),
                 ) {
                     item(
                         key = "filter",
@@ -279,7 +299,12 @@ fun LibraryArtistsScreen(
                                 menuState = menuState,
                                 coroutineScope = coroutineScope,
                                 modifier = Modifier.animateItem(),
-                                artist = artist
+                                artist = artist,
+                            )
+                            androidx.compose.material3.HorizontalDivider(
+                                modifier = Modifier.padding(start = 76.dp, end = 16.dp),
+                                thickness = 0.5.dp,
+                                color = dividerColor,
                             )
                         }
                     }
@@ -288,11 +313,8 @@ fun LibraryArtistsScreen(
             LibraryViewType.GRID ->
                 LazyVerticalGrid(
                     state = lazyGridState,
-                    columns =
-                    GridCells.Adaptive(
-                        minSize = GridThumbnailHeight + if (gridItemSize == GridItemSize.BIG) 24.dp else (-24).dp,
-                    ),
-                    contentPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues(),
+                    columns = GridCells.Fixed(2),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = bottomInset + 16.dp),
                 ) {
                     item(
                         key = "filter",
@@ -338,7 +360,7 @@ fun LibraryArtistsScreen(
                                 menuState = menuState,
                                 coroutineScope = coroutineScope,
                                 modifier = Modifier.animateItem(),
-                                artist = artist
+                                artist = artist,
                             )
                         }
                     }

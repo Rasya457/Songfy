@@ -260,138 +260,114 @@ fun PlaylistMenu(
         )
     }
 
-    PlaylistListItem(
-        playlist = playlist,
-        trailingContent = {
-            if (playlist.playlist.isEditable != true) {
-                IconButton(
-                    onClick = {
-                        database.query {
-                            dbPlaylist?.playlist?.toggleLike()?.let { update(it) }
-                        }
-                    },
-                ) {
-                    Icon(
-                        painter =
-                            painterResource(
-                                if (dbPlaylist?.playlist?.bookmarkedAt !=
-                                    null
-                                ) {
-                                    R.drawable.favorite
-                                } else {
-                                    R.drawable.favorite_border
-                                },
-                            ),
-                        tint =
-                            if (dbPlaylist?.playlist?.bookmarkedAt !=
-                                null
-                            ) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                LocalContentColor.current
-                            },
-                        contentDescription = null,
-                    )
-                }
-            }
-        },
-    )
-
-    HorizontalDivider()
-
-    Spacer(modifier = Modifier.height(12.dp))
-
-    val configuration = LocalConfiguration.current
-    val isPortrait = configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+    val isBookmarked = dbPlaylist?.playlist?.bookmarkedAt != null
 
     LazyColumn(
-        contentPadding =
-            PaddingValues(
-                start = 0.dp,
-                top = 0.dp,
-                end = 0.dp,
-                bottom = 8.dp + WindowInsets.systemBars.asPaddingValues().calculateBottomPadding(),
-            ),
+        contentPadding = PaddingValues(vertical = 2.dp),
     ) {
         item {
-            NewActionGrid(
-                actions =
-                    listOfNotNull(
-                        if (!isGuest) {
-                            NewAction(
-                                icon = {
-                                    Icon(
-                                        painter = painterResource(R.drawable.play),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(28.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                },
-                                text = stringResource(R.string.play),
-                                onClick = {
-                                    onDismiss()
-                                    if (songs.isNotEmpty()) {
-                                        playerConnection.playQueue(
-                                            ListQueue(
-                                                title = playlist.playlist.name,
-                                                items = songs.map(Song::toMediaItem),
-                                            ),
-                                        )
-                                    }
-                                },
-                            )
-                            NewAction(
-                                icon = {
-                                    Icon(
-                                        painter = painterResource(R.drawable.shuffle),
-                                        contentDescription = null,
-                                        modifier = Modifier.size(28.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                },
-                                text = stringResource(R.string.shuffle),
-                                onClick = {
-                                    onDismiss()
-                                    if (songs.isNotEmpty()) {
-                                        playerConnection.playQueue(
-                                            ListQueue(
-                                                title = playlist.playlist.name,
-                                                items = songs.shuffled().map(Song::toMediaItem),
-                                            ),
-                                        )
-                                    }
-                                },
-                            )
-                        } else {
-                            null
-                        },
+            val topActions = buildList {
+                if (playlist.playlist.isEditable != true) {
+                    add(
                         NewAction(
                             icon = {
                                 Icon(
-                                    painter = painterResource(R.drawable.share),
+                                    painter = painterResource(if (isBookmarked) R.drawable.favorite else R.drawable.favorite_border),
                                     contentDescription = null,
-                                    modifier = Modifier.size(28.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(22.dp),
+                                    tint = if (isBookmarked) MaterialTheme.colorScheme.error else LocalContentColor.current,
                                 )
                             },
-                            text = stringResource(R.string.share),
+                            text = stringResource(if (isBookmarked) R.string.liked else R.string.like),
                             onClick = {
-                                onDismiss()
-                                val intent =
-                                    Intent().apply {
-                                        action = Intent.ACTION_SEND
-                                        type = "text/plain"
-                                        putExtra(
-                                            Intent.EXTRA_TEXT,
-                                            com.metrolist.music.utils.SongfyLinks.playlistUrl(dbPlaylist?.playlist?.browseId),
-                                        )
-                                    }
-                                context.startActivity(Intent.createChooser(intent, null))
+                                database.query {
+                                    dbPlaylist?.playlist?.toggleLike()?.let { update(it) }
+                                }
                             },
                         ),
+                    )
+                } else if (!isGuest) {
+                    add(
+                        NewAction(
+                            icon = {
+                                Icon(
+                                    painter = painterResource(R.drawable.play),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(22.dp),
+                                    tint = LocalContentColor.current,
+                                )
+                            },
+                            text = stringResource(R.string.play),
+                            onClick = {
+                                onDismiss()
+                                if (songs.isNotEmpty()) {
+                                    playerConnection.playQueue(
+                                        ListQueue(
+                                            title = playlist.playlist.name,
+                                            items = songs.map(Song::toMediaItem),
+                                        ),
+                                    )
+                                }
+                            },
+                        ),
+                    )
+                }
+                if (!isGuest) {
+                    add(
+                        NewAction(
+                            icon = {
+                                Icon(
+                                    painter = painterResource(R.drawable.shuffle),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(22.dp),
+                                    tint = LocalContentColor.current,
+                                )
+                            },
+                            text = stringResource(R.string.shuffle),
+                            onClick = {
+                                onDismiss()
+                                if (songs.isNotEmpty()) {
+                                    playerConnection.playQueue(
+                                        ListQueue(
+                                            title = playlist.playlist.name,
+                                            items = songs.shuffled().map(Song::toMediaItem),
+                                        ),
+                                    )
+                                }
+                            },
+                        ),
+                    )
+                }
+                add(
+                    NewAction(
+                        icon = {
+                            Icon(
+                                painter = painterResource(R.drawable.share),
+                                contentDescription = null,
+                                modifier = Modifier.size(22.dp),
+                                tint = LocalContentColor.current,
+                            )
+                        },
+                        text = stringResource(R.string.share),
+                        onClick = {
+                            onDismiss()
+                            val shareText = playlist.playlist.shareLink
+                                ?: com.metrolist.music.utils.SongfyLinks.playlistUrl(dbPlaylist?.playlist?.browseId)
+                            val intent =
+                                Intent().apply {
+                                    action = Intent.ACTION_SEND
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, shareText)
+                                }
+                            context.startActivity(Intent.createChooser(intent, null))
+                        },
                     ),
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 16.dp),
-                columns = if (isGuest) 2 else 3,
+                )
+            }
+            NewActionGrid(
+                actions = topActions,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                columns = topActions.size.coerceIn(1, 3),
             )
         }
 
@@ -404,7 +380,6 @@ fun PlaylistMenu(
                                 add(
                                     Material3MenuItemData(
                                         title = { Text(text = stringResource(R.string.start_radio)) },
-                                        description = { Text(text = stringResource(R.string.start_radio_desc)) },
                                         icon = {
                                             Icon(
                                                 painter = painterResource(R.drawable.radio),
@@ -426,12 +401,9 @@ fun PlaylistMenu(
                                     ),
                                 )
                             }
-                        }
-                        if (!isGuest) {
                             add(
                                 Material3MenuItemData(
                                     title = { Text(text = stringResource(R.string.play_next)) },
-                                    description = { Text(text = stringResource(R.string.play_next_desc)) },
                                     icon = {
                                         Icon(
                                             painter = painterResource(R.drawable.playlist_play),
@@ -446,12 +418,9 @@ fun PlaylistMenu(
                                     },
                                 ),
                             )
-                        }
-                        if (!isGuest) {
                             add(
                                 Material3MenuItemData(
                                     title = { Text(text = stringResource(R.string.add_to_queue)) },
-                                    description = { Text(text = stringResource(R.string.add_to_queue_desc)) },
                                     icon = {
                                         Icon(
                                             painter = painterResource(R.drawable.queue_music),
@@ -469,17 +438,15 @@ fun PlaylistMenu(
             )
         }
 
-        item { Spacer(modifier = Modifier.height(12.dp)) }
-
         item {
             Material3MenuGroup(
+                showDivider = false,
                 items =
                     buildList {
                         if (editable && autoPlaylist != true && !isGuest) {
                             add(
                                 Material3MenuItemData(
                                     title = { Text(text = stringResource(R.string.edit)) },
-                                    description = { Text(text = stringResource(R.string.edit_desc)) },
                                     icon = {
                                         Icon(
                                             painter = painterResource(R.drawable.edit),
@@ -553,7 +520,7 @@ fun PlaylistMenu(
                                             title = { Text(text = stringResource(R.string.downloading)) },
                                             icon = {
                                                 CircularProgressIndicator(
-                                                    modifier = Modifier.size(24.dp),
+                                                    modifier = Modifier.size(22.dp),
                                                     strokeWidth = 2.dp,
                                                 )
                                             },
@@ -566,7 +533,6 @@ fun PlaylistMenu(
                                     else -> {
                                         Material3MenuItemData(
                                             title = { Text(text = stringResource(R.string.action_download)) },
-                                            description = { Text(text = stringResource(R.string.download_desc)) },
                                             icon = {
                                                 Icon(
                                                     painter = painterResource(R.drawable.download),
@@ -581,7 +547,6 @@ fun PlaylistMenu(
                                 },
                             )
                         }
-                        // Export playlist
                         add(
                             Material3MenuItemData(
                                 title = { Text(text = stringResource(R.string.export_playlist)) },
@@ -598,7 +563,6 @@ fun PlaylistMenu(
                             add(
                                 Material3MenuItemData(
                                     title = { Text(text = stringResource(R.string.delete)) },
-                                    description = { Text(text = stringResource(R.string.delete_desc)) },
                                     icon = {
                                         Icon(
                                             painter = painterResource(R.drawable.delete),
@@ -607,30 +571,6 @@ fun PlaylistMenu(
                                     },
                                     onClick = {
                                         showDeletePlaylistDialog = true
-                                    },
-                                ),
-                            )
-                        }
-                        playlist.playlist.shareLink?.let { shareLink ->
-                            add(
-                                Material3MenuItemData(
-                                    title = { Text(text = stringResource(R.string.share)) },
-                                    description = { Text(text = stringResource(R.string.share_desc)) },
-                                    icon = {
-                                        Icon(
-                                            painter = painterResource(R.drawable.share),
-                                            contentDescription = null,
-                                        )
-                                    },
-                                    onClick = {
-                                        val intent =
-                                            Intent().apply {
-                                                action = Intent.ACTION_SEND
-                                                type = "text/plain"
-                                                putExtra(Intent.EXTRA_TEXT, shareLink)
-                                            }
-                                        context.startActivity(Intent.createChooser(intent, null))
-                                        onDismiss()
                                     },
                                 ),
                             )

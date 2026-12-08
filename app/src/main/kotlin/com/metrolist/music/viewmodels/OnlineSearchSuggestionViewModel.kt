@@ -98,6 +98,7 @@ class OnlineSearchSuggestionViewModel
                                     result?.recommendedItems.orEmpty() +
                                         songSearchResult?.items.orEmpty().take(12)
                                 )
+                                    .filterNot { it is PlaylistItem }
                                     .distinctBy { it.id }
                                     .filterExplicit(hideExplicit)
                                     .filterVideoSongs(hideVideoSongs)

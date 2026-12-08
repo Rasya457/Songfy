@@ -90,13 +90,13 @@ private fun NewActionButton(
 
         Text(
             text = text,
-            fontSize = 11.5.sp,
+            fontSize = 11.sp,
+            lineHeight = 13.sp,
             fontWeight = FontWeight.SemiBold,
             color = animatedContent,
             textAlign = TextAlign.Center,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.basicMarquee(),
         )
     }
 }

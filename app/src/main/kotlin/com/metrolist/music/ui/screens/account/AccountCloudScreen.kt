@@ -82,7 +82,6 @@ fun AccountCloudScreen(
     val isDark = isSongfyDarkTheme()
 
     var showSpotifyImportDialog by rememberSaveable { mutableStateOf(false) }
-    var showYtmDisconnectDialog by remember { mutableStateOf(false) }
     var showGoogleSignOutDialog by remember { mutableStateOf(false) }
 
     val (discordEnabled, onDiscordEnabledChange) = rememberPreference(EnableDiscordRPCKey, defaultValue = false)
@@ -111,33 +110,6 @@ fun AccountCloudScreen(
         )
     }
 
-    if (showYtmDisconnectDialog) {
-        AlertDialog(
-            onDismissRequest = { showYtmDisconnectDialog = false },
-            title = { Text("Putuskan YouTube Music?") },
-            text = {
-                Text(
-                    "Apakah kamu yakin ingin memutuskan hubungan akun ${state.ytmAccountName.ifBlank { "YouTube Music" }} dari perangkat ini? Sesi dan cookie YouTube Music akan dihapus.",
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.logoutYouTubeMusic()
-                        showYtmDisconnectDialog = false
-                    },
-                ) {
-                    Text("Putuskan", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showYtmDisconnectDialog = false }) {
-                    Text("Batal")
-                }
-            },
-        )
-    }
-
     if (showGoogleSignOutDialog) {
         val currentGoogle = state.googleUser
         AlertDialog(
@@ -145,12 +117,14 @@ fun AccountCloudScreen(
             title = { Text("Keluar dari akun Google?") },
             text = {
                 val accountLabel = currentGoogle?.email?.ifBlank { currentGoogle.displayName } ?: "akun Google"
-                Text("Apakah kamu yakin ingin keluar dari $accountLabel? Kamu akan beralih ke mode Guest.")
+                Text(
+                    "Keluar dari $accountLabel akan memutuskan YouTube Music dan mengosongkan semua playlist & pustaka akun dari perangkat ini (lagu unduhan tetap tersimpan). Playlist akan muncul otomatis saat kamu masuk lagi.",
+                )
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        viewModel.signOutGoogle(activity)
+                        viewModel.signOutAccount()
                         showGoogleSignOutDialog = false
                     },
                 ) {
@@ -199,7 +173,7 @@ fun AccountCloudScreen(
             Spacer(Modifier.height(14.dp))
         }
 
-        // ── Top Card: Google Cloud Account (matches iOS Account card) ──────────
+        // ── Top Card: Unified Google (YouTube Music) Account ───────────────────
         SettingsGroupCard {
             val googleUser = state.googleUser
             if (googleUser == null) {
@@ -211,11 +185,8 @@ fun AccountCloudScreen(
                         .clickable(
                             interactionSource = signInInteraction,
                             indication = null,
-                            enabled = !state.isSigningIn && activity != null,
                         ) {
-                            if (activity != null) {
-                                viewModel.signInWithGoogle(activity, autoMigrateGuestData = true)
-                            }
+                            navController.navigate("youtube_login")
                         }
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -237,18 +208,14 @@ fun AccountCloudScreen(
                     Spacer(Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (state.isSigningIn) "Signing in..." else "Not signed in",
+                            text = "Masuk dengan Google",
                             color = primaryText,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = if (state.localLikedCount > 0 || state.localPlaylistsCount > 0) {
-                                "Tap to sign in with Google · ${state.localLikedCount} lagu & ${state.localPlaylistsCount} playlist lokal"
-                            } else {
-                                "Tap to sign in with Google"
-                            },
+                            text = "Hubungkan YouTube Music untuk buat & sinkronkan playlist",
                             color = secondaryText,
                             fontSize = 13.sp,
                             maxLines = 2,
@@ -256,20 +223,12 @@ fun AccountCloudScreen(
                         )
                     }
                     Spacer(Modifier.width(8.dp))
-                    if (state.isSigningIn) {
-                        CircularProgressIndicator(
-                            color = primaryText,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    } else {
-                        Icon(
-                            painter = painterResource(R.drawable.navigate_next),
-                            contentDescription = null,
-                            tint = chevronColor,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
+                    Icon(
+                        painter = painterResource(R.drawable.navigate_next),
+                        contentDescription = null,
+                        tint = chevronColor,
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
             } else {
                 Row(
@@ -311,16 +270,16 @@ fun AccountCloudScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        val summary = state.cloudSummary
-                        val detail = if (summary != null && summary.lastBackupAt > 0L) {
-                            val fmt = SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault())
-                            "${googleUser.email} · Cloud: ${summary.likedSongsCount} lagu (${fmt.format(Date(summary.lastBackupAt))})"
-                        } else {
-                            googleUser.email.ifBlank { "${state.localLikedCount} lagu · ${state.localPlaylistsCount} playlist" }
+                        val subtitle = buildString {
+                            if (googleUser.email.isNotBlank()) {
+                                append(googleUser.email)
+                                append(" · ")
+                            }
+                            append("YouTube Music")
                         }
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = detail,
+                            text = subtitle,
                             color = secondaryText,
                             fontSize = 12.5.sp,
                             maxLines = 2,
@@ -335,128 +294,25 @@ fun AccountCloudScreen(
                     color = dividerColor,
                 )
 
-                // Cloud Backup / Restore actions (Sign Out is separated at the bottom)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     CloudPillAction(
-                        label = if (state.isSyncing) "Syncing..." else "Simpan Cloud",
+                        label = if (state.isSyncing) "Menyinkronkan..." else "Sinkronkan Sekarang",
                         enabled = !state.isSyncing,
                         background = avatarCircleBg,
                         textColor = primaryText,
-                        onClick = { viewModel.backupNow() },
-                        modifier = Modifier.weight(1f),
-                    )
-                    CloudPillAction(
-                        label = "Pulihkan",
-                        enabled = !state.isSyncing,
-                        background = avatarCircleBg,
-                        textColor = primaryText,
-                        onClick = { viewModel.restoreNow() },
-                        modifier = Modifier.weight(1f),
+                        onClick = { viewModel.syncNow() },
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }
         }
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "Menyimpan lagu disukai & playlist lokal ke cloud. Riwayat putar online mengikuti akun YouTube Music.",
-            color = secondaryText,
-            fontSize = 12.5.sp,
-            lineHeight = 17.sp,
-            modifier = Modifier.padding(horizontal = 4.dp),
-        )
-
-        Spacer(Modifier.height(24.dp))
-
-        // ── YOUTUBE MUSIC ──────────────────────────────────────────────────────
-        SettingsSectionLabel("YOUTUBE MUSIC")
-        Spacer(Modifier.height(8.dp))
-        SettingsGroupCard {
-            val ytmInteraction = remember { MutableInteractionSource() }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(
-                        interactionSource = ytmInteraction,
-                        indication = null,
-                        enabled = !state.isYtmLoggedIn,
-                    ) {
-                        navController.navigate("youtube_login")
-                    }
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.play),
-                    contentDescription = null,
-                    tint = primaryText,
-                    modifier = Modifier.size(22.dp),
-                )
-                Spacer(Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "YouTube Music",
-                        color = primaryText,
-                        fontSize = 15.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = if (state.isYtmLoggedIn) {
-                            state.ytmAccountName.ifBlank { state.ytmAccountEmail.ifBlank { "Connected" } }
-                        } else {
-                            "Tap to connect"
-                        },
-                        color = secondaryText,
-                        fontSize = 13.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (!state.isYtmLoggedIn) {
-                    Icon(
-                        painter = painterResource(R.drawable.navigate_next),
-                        contentDescription = null,
-                        tint = chevronColor,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-
-            if (state.isYtmLoggedIn) {
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = 16.dp),
-                    thickness = 0.5.dp,
-                    color = dividerColor,
-                )
-                val disconnectInteraction = remember { MutableInteractionSource() }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .clickable(
-                            interactionSource = disconnectInteraction,
-                            indication = null,
-                        ) { showYtmDisconnectDialog = true }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    Text(
-                        text = "Putuskan YouTube Music",
-                        color = MaterialTheme.colorScheme.error,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = "Connect YouTube Music to sync your playlists, watch history, and recommendations.",
+            text = "Satu akun Google untuk YouTube Music: playlist, lagu disukai, riwayat putar, dan rekomendasi tersinkron otomatis.",
             color = secondaryText,
             fontSize = 12.5.sp,
             lineHeight = 17.sp,

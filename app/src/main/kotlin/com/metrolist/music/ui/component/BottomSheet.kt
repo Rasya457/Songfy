@@ -108,6 +108,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
@@ -328,6 +329,9 @@ class BottomSheetState internal constructor(
     var targetAnchor by mutableIntStateOf(initialAnchor)
         private set
 
+    var pendingReturnToPlayer by mutableStateOf(false)
+    var isNavigatingFromSheet by mutableStateOf(false)
+
     val isClosingOrCollapsed: Boolean
         get() = targetAnchor != expandedAnchor && dragFloorHolder.floor.value == null
 
@@ -460,6 +464,7 @@ class BottomSheetState internal constructor(
     )
 
     private val criticallyDampedSpring = settleSpring(response = 0.44f)
+    private val navigationCollapseSpring = settleSpring(response = 0.28f)
     private val flickSpring = settleSpring(response = 0.36f)
 
     private fun collapse() {
@@ -474,11 +479,28 @@ class BottomSheetState internal constructor(
         collapse(settleSpring(response = 0.44f))
     }
 
-    fun collapseSoftAndThen(delayMs: Long = 160L, action: () -> Unit) {
-        collapseSoft()
+    fun collapseSoftAndThen(@Suppress("UNUSED_PARAMETER") delayMs: Long = 0L, action: () -> Unit) {
+        val wasExpanded = !isClosingOrCollapsed
+        if (wasExpanded) {
+            pendingReturnToPlayer = true
+            isNavigatingFromSheet = true
+        }
+        // Navigate first so the destination route updates underneath Now Playing.
+        action()
         coroutineScope.launch {
-            kotlinx.coroutines.delay(delayMs)
-            action()
+            try {
+                if (wasExpanded) {
+                    // Let NavHost + target screen finish its first frame behind Now Playing
+                    // before starting the collapse spring, avoiding frame drops.
+                    withFrameNanos { }
+                }
+                targetAnchor = collapsedAnchor
+                onAnchorChanged(collapsedAnchor)
+                dragFloorHolder.floor.value = null
+                animatable.animateTo(collapsedBound, navigationCollapseSpring)
+            } finally {
+                isNavigatingFromSheet = false
+            }
         }
     }
 

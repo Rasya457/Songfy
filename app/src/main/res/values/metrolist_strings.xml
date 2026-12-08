@@ -1028,5 +1028,11 @@
     <string name="player_theme_mesh">Mesh</string>
     <string name="high_res_float_output">Hi-Res 32-bit Float Audio</string>
     <string name="high_res_float_output_description">Process audio in 32-bit float PCM for maximum EQ headroom and 24-bit/FLAC fidelity (restart app to apply)</string>
+    <string name="song_info">Song Info</string>
+    <string name="release_date">Release date</string>
+    <string name="plays_views">Plays / views</string>
+    <string name="audio_format">Audio format</string>
+    <string name="not_available">Not available</string>
+    <string name="done">Done</string>
 </resources>
 

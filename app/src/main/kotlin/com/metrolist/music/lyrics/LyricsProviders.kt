@@ -19,6 +19,7 @@ data class SyncLine(
     val text: String,                        // kosong = jeda instrumental
     val words: List<SyncWord> = emptyList(), // kosong = tingkat baris
     val translation: String? = null,
+    val isBackground: Boolean = false,
 ) {
     val isWordSynced: Boolean get() = words.isNotEmpty()
 }
@@ -28,18 +29,20 @@ data class SyncLine(
 // ───────────────────────────────────────────────────────────────────────────────
 
 fun LyricsEntry.toSyncLine(nextStartMs: Long? = null): SyncLine {
-    val end = nextStartMs ?: (time + 4000L)
     val syncWords = words?.map { w ->
-        val s = (w.startTime * 1000).toLong()
-        val e = (w.endTime * 1000).toLong()
-        SyncWord(text = w.text, startMs = s, endMs = maxOf(s, e))
+        val s = (w.startTime * 1000).toLong().coerceAtLeast(0L)
+        val e = (w.endTime * 1000).toLong().coerceAtLeast(s)
+        SyncWord(text = w.text, startMs = s, endMs = e)
     } ?: emptyList()
+    val wordEndMs = syncWords.maxOfOrNull { it.endMs }
+    val end = wordEndMs?.coerceAtLeast(time) ?: nextStartMs ?: (time + 4000L)
     return SyncLine(
         startMs = time,
-        endMs = end,
+        endMs = maxOf(time, end),
         text = text,
         words = syncWords,
         translation = translatedTextFlow.value,
+        isBackground = isBackground,
     )
 }
 

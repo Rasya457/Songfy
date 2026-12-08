@@ -14,6 +14,7 @@ import com.metrolist.music.LocalDownloadUtil
 import com.metrolist.music.ui.component.PlaylistActionRow
 import com.metrolist.music.ui.component.GlassPopupMenuAction
 import com.metrolist.music.ui.component.PlaylistDynamicBackground
+import com.metrolist.music.ui.component.SongfyPullToRefreshBox
 import com.metrolist.music.ui.component.PlaylistFloatingTopBar
 import com.metrolist.music.ui.component.PlaylistGlassPopupMenu
 import com.metrolist.music.ui.component.rememberPlaylistCoverColors
@@ -224,6 +225,7 @@ fun OnlinePlaylistScreen(
 
     val onlineCoverUrl = playlist?.thumbnail?.resize(1080, 1080)
     val coverPalette = rememberPlaylistCoverColors(onlineCoverUrl)
+    val useBackdrop = com.songfy.ui.rememberShouldUseBackdrop()
     val playlistBackdrop = rememberLayerBackdrop {
         drawRect(coverPalette.bottomColor)
         drawContent()
@@ -235,12 +237,18 @@ fun OnlinePlaylistScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .layerBackdrop(playlistBackdrop),
+                    .then(if (useBackdrop) Modifier.layerBackdrop(playlistBackdrop) else Modifier),
             ) {
                 PlaylistDynamicBackground(
                     coverUrl = onlineCoverUrl,
                     palette = coverPalette,
                 )
+                SongfyPullToRefreshBox(
+                    isRefreshing = isLoading && playlist != null,
+                    onRefresh = viewModel::retry,
+                    indicatorColor = Color.White,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
                 LazyColumn(
                     state = lazyListState,
                     contentPadding = LocalPlayerAwareWindowInsets.current.union(WindowInsets.ime).asPaddingValues(),
@@ -455,10 +463,11 @@ fun OnlinePlaylistScreen(
                 }
             }
         }
+                }
             }
         }
 
-        CompositionLocalProvider(LocalSongfyBackdrop provides playlistBackdrop) {
+        CompositionLocalProvider(LocalSongfyBackdrop provides if (useBackdrop) playlistBackdrop else null) {
             PlaylistFloatingTopBar(
                 modifier = Modifier.align(Alignment.TopCenter),
                 title = playlist?.title ?: "",

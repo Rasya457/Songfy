@@ -117,6 +117,7 @@ import com.metrolist.music.lyrics.SyncWord
 import com.songfy.ui.icons.SongfyIcons
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -182,8 +183,11 @@ fun SyncedLyricsView(
     // VSYNC clock + sub-frame position interpolator (matches horizontal ExperimentalLyrics smoothness):
     // advances smoothly every 60/120Hz frame instead of snapping on coarse Media3 position ticks,
     // and is read ONLY in Canvas draw phase so scrolling/playback triggers zero recomposition.
+    val initialActiveIndex = remember(lines) {
+        findActiveLyricIndex(lines, positionProvider() + LYRIC_SWITCH_LEAD_MS)
+    }
     var smoothPosMs by remember(lines) { mutableLongStateOf(positionProvider()) }
-    var activeIndex by remember(lines) { mutableIntStateOf(-1) }
+    var activeIndex by remember(lines) { mutableIntStateOf(initialActiveIndex) }
     LaunchedEffect(lines) {
         var lastRawPos = currentPositionProvider.value()
         var lastWallMs = System.currentTimeMillis()
@@ -208,7 +212,10 @@ fun SyncedLyricsView(
     }
     val smoothPositionProvider: () -> Long = remember(lines) { { smoothPosMs } }
 
-    val listState = rememberLazyListState()
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = initialActiveIndex.coerceAtLeast(0),
+    )
+    var hasCompletedInitialSnap by remember(lines) { mutableStateOf(initialActiveIndex < 0) }
     val lyricItemInteraction = remember { MutableInteractionSource() }
     val currentOnUserInteraction = rememberUpdatedState(onUserInteraction)
     val currentOnScrollUp = rememberUpdatedState(onScrollUp)
@@ -217,6 +224,7 @@ fun SyncedLyricsView(
     var isProgrammaticScroll by remember { mutableStateOf(false) }
     var userTouching by remember { mutableStateOf(false) }
     var isResyncTransition by remember { mutableStateOf(false) }
+    var resyncNonce by remember(lines) { mutableIntStateOf(0) }
     val resyncScope = rememberCoroutineScope()
     val resyncIconRotation = remember { Animatable(0f) }
 
@@ -262,18 +270,79 @@ fun SyncedLyricsView(
             }
     }
 
-    LaunchedEffect(lines, isAutoFollowing, listState.isScrollInProgress, isSelectionMode, lyricsScroll) {
-        if (lyricsScroll && !isSelectionMode && !isAutoFollowing && !listState.isScrollInProgress) {
+    LaunchedEffect(lines, isAutoFollowing, listState.isScrollInProgress, userTouching, isSelectionMode, lyricsScroll) {
+        if (lyricsScroll && !isSelectionMode && !isAutoFollowing && !listState.isScrollInProgress && !userTouching) {
             delay(5000L)
             isResyncTransition = true
             isAutoFollowing = true
+            resyncNonce++
         }
     }
 
-    // Center active lyric line on line changes, translation toggles, and when auto-follow resumes.
-    LaunchedEffect(lines, activeIndex, isAutoFollowing, lyricsScroll, showTranslation, translations, isSelectionMode) {
-        if (isSelectionMode || !lyricsScroll || !isAutoFollowing || activeIndex !in lines.indices) return@LaunchedEffect
-        if (userTouching) return@LaunchedEffect
+    // Instant initial snap on open so lyrics open directly centered on the currently playing line (never scrolling from line 0).
+    LaunchedEffect(lines) {
+        if (hasCompletedInitialSnap) return@LaunchedEffect
+        val targetIdx = activeIndex
+        if (targetIdx !in lines.indices) {
+            hasCompletedInitialSnap = true
+            return@LaunchedEffect
+        }
+        snapshotFlow { listState.layoutInfo.viewportSize.height }.first { it > 0 }
+        isProgrammaticScroll = true
+        try {
+            val viewport = listState.layoutInfo
+            val vpSpan = (viewport.viewportEndOffset - viewport.viewportStartOffset).toFloat()
+            val visibleItems = viewport.visibleItemsInfo
+            val avgItemHeight = if (visibleItems.isNotEmpty()) {
+                visibleItems.sumOf { it.size } / visibleItems.size
+            } else {
+                120
+            }
+            val centeredOffset = -(vpSpan * 0.42f - avgItemHeight * 0.5f).roundToInt()
+            listState.scrollToItem(index = targetIdx, scrollOffset = centeredOffset)
+            // Fine-tune exact item center immediately in the same layout cycle
+            withFrameNanos { }
+            val settled = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIdx }
+            if (settled != null) {
+                val settledViewport = listState.layoutInfo
+                val settledSpan = (settledViewport.viewportEndOffset - settledViewport.viewportStartOffset).toFloat()
+                val targetOffset = settledViewport.viewportStartOffset + settledSpan * 0.42f - settled.size * 0.5f
+                val residual = settled.offset - targetOffset
+                if (abs(residual) > 2f) {
+                    listState.scrollBy(residual)
+                }
+            }
+        } finally {
+            isProgrammaticScroll = false
+            hasCompletedInitialSnap = true
+        }
+    }
+
+    // Keep active line locked in place immediately when translations appear/toggle without an upward offset jump.
+    LaunchedEffect(showTranslation, translations) {
+        if (!hasCompletedInitialSnap || isSelectionMode || !lyricsScroll || !isAutoFollowing || userTouching) return@LaunchedEffect
+        val targetIdx = activeIndex
+        if (targetIdx !in lines.indices) return@LaunchedEffect
+        withFrameNanos { }
+        val activeItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIdx } ?: return@LaunchedEffect
+        val viewport = listState.layoutInfo
+        val vpSpan = (viewport.viewportEndOffset - viewport.viewportStartOffset).toFloat()
+        val targetOffset = viewport.viewportStartOffset + vpSpan * 0.42f - activeItem.size * 0.5f
+        val delta = activeItem.offset - targetOffset
+        if (abs(delta) > 2f) {
+            isProgrammaticScroll = true
+            try {
+                listState.scrollBy(delta)
+            } finally {
+                isProgrammaticScroll = false
+            }
+        }
+    }
+
+    // Smoothly center active lyric line on subsequent line changes and when auto-follow resumes.
+    LaunchedEffect(lines, activeIndex, isAutoFollowing, lyricsScroll, isSelectionMode, hasCompletedInitialSnap, resyncNonce, userTouching) {
+        if (!hasCompletedInitialSnap || isSelectionMode || !lyricsScroll || !isAutoFollowing || activeIndex !in lines.indices) return@LaunchedEffect
+        if (userTouching && !isResyncTransition) return@LaunchedEffect
         isProgrammaticScroll = true
         val resyncEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
         try {
@@ -396,6 +465,7 @@ fun SyncedLyricsView(
             },
     ) {
         val reducedMotion = rememberReducedMotion()
+        val isLowTierDevice = com.songfy.ui.rememberIsLowTierDevice()
         val isBrowsingLyrics = userTouching || !isAutoFollowing
         LazyColumn(
             state = listState,
@@ -403,6 +473,9 @@ fun SyncedLyricsView(
             verticalArrangement = Arrangement.spacedBy((20f * lyricsLineSpacing).dp),
             modifier = Modifier
                 .fillMaxSize()
+                .graphicsLayer {
+                    alpha = if (hasCompletedInitialSnap || activeIndex < 0) 1f else 0f
+                }
                 .fadingEdge(top = 36.dp, bottom = 56.dp),
         ) {
             itemsIndexed(
@@ -412,6 +485,13 @@ fun SyncedLyricsView(
                 val isUnsynced = lines.isNotEmpty() && lines.all { it.startMs < 0L }
                 val distance = if (activeIndex >= 0) abs(index - activeIndex) else 2
                 val isCurrent = index == activeIndex
+                val isConcurrentBgActive by remember(line.isBackground, line.startMs, line.endMs, isCurrent) {
+                    derivedStateOf {
+                        !isCurrent && line.isBackground && line.startMs >= 0L &&
+                            smoothPosMs in line.startMs..line.endMs
+                    }
+                }
+                val isLineActivelySinging = isCurrent || isConcurrentBgActive
 
                 // Interlude gap check (derivedStateOf avoids per-frame recomposition while idle)
                 val nextLine = lines.getOrNull(index + 1)
@@ -423,6 +503,7 @@ fun SyncedLyricsView(
                 val targetAlpha = when {
                     isUnsynced -> 0.90f
                     isCurrent -> 1.0f
+                    isConcurrentBgActive -> 0.85f
                     isBrowsingLyrics -> 0.72f
                     distance == 1 -> 0.45f
                     distance == 2 -> 0.28f
@@ -459,7 +540,7 @@ fun SyncedLyricsView(
                 // Distance-based blur (unblurs smoothly while user scrolls manually)
                 val targetBlurRadius: Dp = if (!isUnsynced && !isBrowsingLyrics && enableBlur && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     when {
-                        isCurrent -> 0.dp
+                        isLineActivelySinging -> 0.dp
                         distance == 1 -> 1.2.dp
                         distance == 2 -> 2.5.dp
                         else -> 4.5.dp
@@ -491,21 +572,21 @@ fun SyncedLyricsView(
                     LyricsPosition.RIGHT -> TransformOrigin(1f, 0.5f)
                 }
 
-                val effectiveWords = remember(line.text, line.words, line.startMs) {
+                val effectiveWords = remember(line.text, line.words, line.startMs, line.endMs) {
                     buildEffectiveKaraokeWords(line)
                 }
-                val useKaraokeCanvas = isCurrent && !isSelectionMode && effectiveWords.isNotEmpty()
+                val useKaraokeCanvas = isLineActivelySinging && !isSelectionMode && effectiveWords.isNotEmpty()
 
                 val isLineSelected = index in selectedIndices
                 // Keep active karaoke canvas at 1.0f alpha so swept words are immediately 100% pure white;
                 // unsung dim base inside SyncedKaraokeLine handles the gentle transition from 0.45f.
                 val effectiveAlpha = when {
                     isSelectionMode -> if (isLineSelected) 1.0f else 0.65f
-                    useKaraokeCanvas -> 1.0f
+                    useKaraokeCanvas -> if (line.isBackground && !isCurrent) 0.85f else 1.0f
                     else -> animAlpha
                 }
                 val effectiveScale = if (isSelectionMode) 1.0f else animScale
-                val effectiveBlur = if (isSelectionMode) 0.dp else blurRadius
+                val effectiveBlur = if (isSelectionMode || isLowTierDevice) 0.dp else blurRadius
 
                 Column(
                     modifier = Modifier
@@ -574,8 +655,9 @@ fun SyncedLyricsView(
                         },
                     horizontalAlignment = columnAlignment,
                 ) {
-                    val mainFontSize = (lyricsTextSize + 8f).sp
-                    val mainLineHeight = ((lyricsTextSize + 8f) * 1.18f).sp
+                    val baseSize = if (line.isBackground) (lyricsTextSize + 3f) else (lyricsTextSize + 8f)
+                    val mainFontSize = baseSize.sp
+                    val mainLineHeight = (baseSize * 1.18f).sp
                     val lineTextStyle = LocalTextStyle.current.copy(
                         fontSize = mainFontSize,
                         lineHeight = mainLineHeight,
@@ -605,27 +687,21 @@ fun SyncedLyricsView(
                         )
                     }
 
-                    // Translation line (shown below original when enabled)
+                    // Translation line rendered directly (no AnimatedVisibility height jitter) so it stays rigidly locked to its lyric line
                     val translationText = if (showTranslation) {
                         translations?.getOrNull(index)?.takeIf { it.isNotBlank() }
                     } else null
-                    AnimatedVisibility(
-                        visible = translationText != null,
-                        enter = fadeIn(tween(250)),
-                        exit = fadeOut(tween(200)),
-                    ) {
-                        if (translationText != null) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = translationText,
-                                color = Color.White.copy(alpha = if (isCurrent) 0.75f else 0.40f),
-                                fontSize = (lyricsTextSize * 0.75f).sp,
-                                fontStyle = FontStyle.Normal,
-                                fontWeight = FontWeight.Normal,
-                                textAlign = textAlignment,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
+                    if (translationText != null) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = translationText,
+                            color = Color.White.copy(alpha = if (isLineActivelySinging) 0.78f else 0.42f),
+                            fontSize = (lyricsTextSize * 0.75f).sp,
+                            fontStyle = FontStyle.Normal,
+                            fontWeight = FontWeight.Normal,
+                            textAlign = textAlignment,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
 
                     // SyncLine.translation field (from existing DB translation, legacy)
@@ -738,8 +814,10 @@ fun SyncedLyricsView(
                                 animationSpec = tween(durationMillis = 420, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)),
                             )
                         }
+                        userTouching = false
                         isResyncTransition = true
                         isAutoFollowing = true
+                        resyncNonce++
                     }
                     .padding(horizontal = 18.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -783,7 +861,7 @@ private fun SyncedKaraokeLine(
         textStyle = textStyle,
         positionProvider = positionProvider,
         modifier = modifier,
-        dimAlpha = 0.28f,
+        dimAlpha = 0.36f,
     )
 }
 

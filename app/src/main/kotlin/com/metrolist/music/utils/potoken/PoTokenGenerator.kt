@@ -49,8 +49,11 @@ class PoTokenGenerator(context: Context) {
             webViewBadImpl = true
             null
         } catch (e: Exception) {
-            Timber.tag(TAG).e("PO token generation failed type=${e::class.simpleName ?: "unknown"}")
-            throw e
+            // Never abort stream extraction when WebView/BotGuard fails on a specific device or ISP;
+            // returning null lets InnerTubeExtractor fall back cleanly to non-PoToken clients (e.g. ANDROID_VR).
+            Timber.tag(TAG).w("PO token generation failed (${e::class.simpleName ?: "unknown"}); proceeding without PoToken")
+            clearGenerator()
+            null
         }
     }
 

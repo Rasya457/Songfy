@@ -24,7 +24,7 @@ import javax.inject.Inject
 class AlbumViewModel
 @Inject
 constructor(
-    database: MusicDatabase,
+    private val database: MusicDatabase,
     savedStateHandle: SavedStateHandle,
 ) : ViewModel() {
     val albumId = savedStateHandle.get<String>("albumId")!!
@@ -34,30 +34,51 @@ constructor(
             .albumWithSongs(albumId)
             .stateIn(viewModelScope, SharingStarted.Eagerly, null)
     var otherVersions = MutableStateFlow<List<AlbumItem>>(emptyList())
+    val isRefreshing = MutableStateFlow(false)
 
     init {
+        loadAlbum()
+    }
+
+    fun refresh() {
+        if (isRefreshing.value) return
         viewModelScope.launch {
-            val album = database.album(albumId).first()
-            YouTube
-                .album(albumId)
-                .onSuccess {
-                    playlistId.value = it.album.playlistId
-                    otherVersions.value = it.otherVersions
-                    database.transaction {
-                        if (album == null) {
-                            insert(it)
-                        } else {
-                            update(album.album, it, album.artists)
-                        }
-                    }
-                }.onFailure {
-                    reportException(it)
-                    if (it.message?.contains("NOT_FOUND") == true) {
-                        database.query {
-                            album?.album?.let(::delete)
-                        }
+            isRefreshing.value = true
+            try {
+                fetchAlbum()
+            } finally {
+                isRefreshing.value = false
+            }
+        }
+    }
+
+    private fun loadAlbum() {
+        viewModelScope.launch {
+            fetchAlbum()
+        }
+    }
+
+    private suspend fun fetchAlbum() {
+        val album = database.album(albumId).first()
+        YouTube
+            .album(albumId)
+            .onSuccess {
+                playlistId.value = it.album.playlistId
+                otherVersions.value = it.otherVersions
+                database.transaction {
+                    if (album == null) {
+                        insert(it)
+                    } else {
+                        update(album.album, it, album.artists)
                     }
                 }
-        }
+            }.onFailure {
+                reportException(it)
+                if (it.message?.contains("NOT_FOUND") == true) {
+                    database.query {
+                        album?.album?.let(::delete)
+                    }
+                }
+            }
     }
 }

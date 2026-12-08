@@ -42,14 +42,17 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.datastore.preferences.core.edit
 import androidx.navigation.NavController
 import com.metrolist.innertube.YouTube
+import com.metrolist.music.LocalSyncUtils
 import com.metrolist.music.R
 import com.metrolist.music.constants.AccountChannelHandleKey
 import com.metrolist.music.constants.AccountEmailKey
+import com.metrolist.music.constants.AccountImageUrlKey
 import com.metrolist.music.constants.AccountNameKey
 import com.metrolist.music.constants.DataSyncIdKey
 import com.metrolist.music.constants.HasCompletedAuthOnboardingKey
 import com.metrolist.music.constants.InnerTubeCookieKey
 import com.metrolist.music.constants.VisitorDataKey
+import com.metrolist.music.constants.YtmSyncKey
 import com.metrolist.music.utils.dataStore
 import com.songfy.ui.isSongfyDarkTheme
 import kotlinx.coroutines.Dispatchers
@@ -63,6 +66,7 @@ fun YouTubeLoginScreen(
     onLoginSuccess: () -> Unit = { navController.navigateUp() },
 ) {
     val context = LocalContext.current
+    val syncUtils = LocalSyncUtils.current
     val scope = rememberCoroutineScope()
     val isDark = isSongfyDarkTheme()
     val chromeBg = if (isDark) Color(0xFF141419) else MaterialTheme.colorScheme.surfaceContainerLow
@@ -102,7 +106,7 @@ fun YouTubeLoginScreen(
             }
             Spacer(Modifier.width(8.dp))
             Text(
-                text = "Login YouTube Music",
+                text = "Masuk dengan Google",
                 color = primaryText,
                 fontSize = 17.sp,
                 fontWeight = FontWeight.Bold,
@@ -152,19 +156,28 @@ fun YouTubeLoginScreen(
                                         YouTube.cookie = cookie
                                         if (visitorData.isNotBlank()) YouTube.visitorData = visitorData
                                         if (dataSyncId.isNotBlank()) YouTube.dataSyncId = dataSyncId
+                                        YouTube.useLoginForBrowse = true
 
                                         val info = YouTube.accountInfo().getOrNull()
                                         context.dataStore.edit { prefs ->
                                             prefs[InnerTubeCookieKey] = cookie
                                             prefs[HasCompletedAuthOnboardingKey] = true
+                                            prefs[YtmSyncKey] = true
                                             if (visitorData.isNotBlank()) prefs[VisitorDataKey] = visitorData
                                             if (dataSyncId.isNotBlank()) prefs[DataSyncIdKey] = dataSyncId
                                             info?.name?.let { prefs[AccountNameKey] = it }
                                             info?.email?.let { prefs[AccountEmailKey] = it }
                                             info?.channelHandle?.let { prefs[AccountChannelHandleKey] = it }
+                                            info?.thumbnailUrl?.let { prefs[AccountImageUrlKey] = it }
                                         }
+                                        syncUtils.syncSavedPlaylists()
+                                        syncUtils.syncLikedSongs()
+                                        syncUtils.syncLibrarySongs()
+                                        syncUtils.syncLikedAlbums()
+                                        syncUtils.syncArtistsSubscriptions()
+                                        syncUtils.syncAutoSyncPlaylists()
                                         withContext(Dispatchers.Main) {
-                                            Toast.makeText(context, "YouTube Music terhubung!", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, "Akun Google terhubung!", Toast.LENGTH_SHORT).show()
                                             onLoginSuccess()
                                         }
                                     }

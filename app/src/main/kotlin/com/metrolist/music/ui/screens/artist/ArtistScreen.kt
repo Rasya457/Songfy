@@ -166,6 +166,7 @@ import com.metrolist.music.ui.component.HideOnScrollFAB
 import com.metrolist.music.ui.component.IconButton
 import com.metrolist.music.ui.component.LinkSegment
 import com.metrolist.music.ui.component.LocalMenuState
+import com.metrolist.music.ui.component.SongfyPullToRefreshBox
 import com.metrolist.music.ui.component.SongListItem
 import com.metrolist.music.ui.component.YouTubeListItem
 import com.metrolist.music.ui.component.shimmer.ButtonPlaceholder
@@ -253,8 +254,9 @@ fun ArtistScreen(
         showLocal = libraryArtist?.artist?.isLocal == true
     }
 
-    LaunchedEffect(displayArtistName, showLocal) {
-        if (!showLocal && !displayArtistName.isNullOrBlank()) {
+    val isLowTierDevice = com.songfy.ui.rememberIsLowTierDevice()
+    LaunchedEffect(displayArtistName, showLocal, isLowTierDevice) {
+        if (!showLocal && !isLowTierDevice && !displayArtistName.isNullOrBlank()) {
             viewModel.loadMotionVideoIfNeeded(displayArtistName)
         }
     }
@@ -390,10 +392,27 @@ fun ArtistScreen(
         end = horizontalSystemBars.calculateEndPadding(layoutDirection) + 2.dp,
     )
 
-    BoxWithConstraints(
+    var isRefreshing by remember { mutableStateOf(false) }
+
+    SongfyPullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = {
+            if (!isRefreshing) {
+                coroutineScope.launch {
+                    isRefreshing = true
+                    viewModel.fetchArtistsFromYTM()
+                    kotlinx.coroutines.delay(700L)
+                    isRefreshing = false
+                }
+            }
+        },
+        indicatorColor = if (isDark) Color.White else MaterialTheme.colorScheme.onBackground,
         modifier = Modifier
             .fillMaxSize()
             .background(bgColor),
+    ) {
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxSize(),
     ) {
         val songGridWidth = if (maxWidth * 0.475f >= 320.dp) maxWidth * 0.475f else maxWidth * 0.86f
         LazyColumn(
@@ -1124,6 +1143,7 @@ fun ArtistScreen(
                     .align(Alignment.BottomCenter),
         )
     }
+    }
 
     val topBarBgColor by animateColorAsState(
         targetValue = if (transparentAppBar) Color.Transparent else bgColor.copy(alpha = 0.92f),
@@ -1256,6 +1276,8 @@ private fun ArtistHeroMotionVideo(
             trackSelectionParameters = trackSelectionParameters
                 .buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
+                .setMaxVideoSize(720, 720)
+                .setMaxVideoBitrate(1_500_000)
                 .build()
             repeatMode = Player.REPEAT_MODE_ONE
             volume = 0f

@@ -5,8 +5,10 @@
 
 package com.metrolist.music.ui.screens
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -99,11 +101,9 @@ import com.metrolist.music.playback.queues.LocalAlbumRadio
 import com.metrolist.music.ui.component.ClickableArtistText
 import com.metrolist.music.ui.component.LocalMenuState
 import com.metrolist.music.ui.component.NavigationTitle
-import com.metrolist.music.ui.component.GlassPopupMenuAction
 import com.metrolist.music.ui.component.PlaylistDynamicBackground
+import com.metrolist.music.ui.component.SongfyPullToRefreshBox
 import com.metrolist.music.ui.component.PlaylistFloatingTopBar
-import com.metrolist.music.ui.component.PlaylistGlassPopupMenu
-import com.metrolist.music.ui.component.SongListItem
 import com.metrolist.music.ui.component.YouTubeGridItem
 import com.metrolist.music.ui.component.applePressScale
 import com.metrolist.music.ui.component.rememberPlaylistCoverColors
@@ -112,12 +112,15 @@ import com.metrolist.music.ui.menu.SelectionSongMenu
 import com.metrolist.music.ui.menu.SongMenu
 import com.metrolist.music.ui.menu.YouTubeAlbumMenu
 import com.metrolist.music.ui.utils.resize
+import com.metrolist.music.utils.SongfyLinks
 import com.metrolist.music.utils.makeTimeString
 import com.metrolist.music.utils.rememberPreference
 import com.metrolist.music.viewmodels.AlbumViewModel
 import com.songfy.ui.LocalSongfyBackdrop
 import com.songfy.ui.backdrop.backdrops.layerBackdrop
 import com.songfy.ui.backdrop.backdrops.rememberLayerBackdrop
+import com.metrolist.music.playback.queues.ListQueue
+import com.metrolist.music.db.entities.Song
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -141,6 +144,7 @@ fun AlbumScreen(
 
     val playlistId by viewModel.playlistId.collectAsStateWithLifecycle()
     val albumWithSongs by viewModel.albumWithSongs.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val otherVersions by viewModel.otherVersions.collectAsStateWithLifecycle()
     val hideExplicit by rememberPreference(key = HideExplicitKey, defaultValue = false)
     val hideVideoSongs by rememberPreference(key = HideVideoSongsKey, defaultValue = false)
@@ -215,22 +219,28 @@ fun AlbumScreen(
     }
     val coverPalette = rememberPlaylistCoverColors(albumWithSongs?.album?.thumbnailUrl)
     val backdrop = rememberLayerBackdrop()
+    val useBackdrop = com.songfy.ui.rememberShouldUseBackdrop()
     val dummyFocusRequester = remember { FocusRequester() }
     val emptyQuery = remember { TextFieldValue() }
-    var showAlbumPopup by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalContentColor provides Color.White) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .layerBackdrop(backdrop),
+                    .then(if (useBackdrop) Modifier.layerBackdrop(backdrop) else Modifier),
             ) {
                 PlaylistDynamicBackground(
                     coverUrl = albumWithSongs?.album?.thumbnailUrl,
                     palette = coverPalette,
                 )
 
+                SongfyPullToRefreshBox(
+                    isRefreshing = isRefreshing,
+                    onRefresh = viewModel::refresh,
+                    indicatorColor = Color.White,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
                 LazyColumn(
                     state = lazyListState,
                     contentPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues(),
@@ -248,7 +258,7 @@ fun AlbumScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 // Album Thumbnail - Apple Music centered rounded artwork with ambient shadow
-                                val coverShape = RoundedCornerShape(16.dp)
+                                val coverShape = RoundedCornerShape(14.dp)
                                 Surface(
                                     modifier =
                                         Modifier
@@ -271,41 +281,42 @@ fun AlbumScreen(
                                     )
                                 }
 
-                                Spacer(modifier = Modifier.height(22.dp))
+                                Spacer(modifier = Modifier.height(20.dp))
 
-                                // Album Name (Apple optical tracking)
+                                // Album Name (Apple Music centered bold title)
                                 Text(
                                     text = albumWithSongs.album.title,
                                     color = Color.White,
-                                    fontSize = 24.sp,
-                                    lineHeight = 28.sp,
+                                    fontSize = 23.sp,
+                                    lineHeight = 27.sp,
                                     letterSpacing = (-0.4).sp,
                                     fontWeight = FontWeight.Bold,
                                     textAlign = TextAlign.Center,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 28.dp),
+                                    modifier = Modifier.padding(horizontal = 24.dp),
                                 )
 
-                                Spacer(modifier = Modifier.height(6.dp))
+                                Spacer(modifier = Modifier.height(4.dp))
 
-                                // Artist Names - Below the album name
+                                // Artist Name - clean translucent white matching Playlist header
                                 ClickableArtistText(
                                     artists = albumWithSongs.artists,
                                     style = MaterialTheme.typography.titleMedium.copy(
+                                        fontSize = 18.sp,
                                         fontWeight = FontWeight.Medium,
                                         textAlign = TextAlign.Center,
                                     ),
-                                    color = Color.White.copy(alpha = 0.85f),
-                                    maxLines = Int.MAX_VALUE,
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    maxLines = 2,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 24.dp),
                                 )
 
-                                Spacer(modifier = Modifier.height(8.dp))
+                                Spacer(modifier = Modifier.height(6.dp))
 
-                                // Metadata - Year • Song count • Duration
+                                // Compact Apple-style metadata line
                                 val totalDuration = albumWithSongs.songs.sumOf { it.song.duration }
                                 Text(
                                     text =
@@ -326,28 +337,110 @@ fun AlbumScreen(
                                                 append(makeTimeString(totalDuration * 1000L))
                                             }
                                         },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = Color.White.copy(alpha = 0.65f),
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White.copy(alpha = 0.58f),
                                     textAlign = TextAlign.Center,
                                     modifier = Modifier.padding(horizontal = 24.dp),
                                 )
 
-                                Spacer(modifier = Modifier.height(22.dp))
+                                Spacer(modifier = Modifier.height(20.dp))
 
-                                // Action Buttons Row (Apple Music pill + glass circular buttons with press spring)
-                                val likeInteraction = remember { MutableInteractionSource() }
+                                // Apple Music 50/50 Play + Shuffle glass pills + compact Favorite toggle
                                 val playInteraction = remember { MutableInteractionSource() }
-                                val moreInteraction = remember { MutableInteractionSource() }
+                                val shuffleInteraction = remember { MutableInteractionSource() }
+                                val likeInteraction = remember { MutableInteractionSource() }
+                                val pillShape = RoundedCornerShape(14.dp)
 
                                 Row(
                                     modifier =
                                         Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 24.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
+                                            .padding(horizontal = 20.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    // Like Button
+                                    Surface(
+                                        onClick = {
+                                            if (!isListenTogetherGuest) {
+                                                playerConnection.service.getAutomix(playlistId)
+                                                playerConnection.playQueue(
+                                                    LocalAlbumRadio(albumWithSongs),
+                                                )
+                                            }
+                                        },
+                                        interactionSource = playInteraction,
+                                        color = Color.White.copy(alpha = 0.16f),
+                                        shape = pillShape,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .applePressScale(playInteraction, pressedScale = 0.96f)
+                                            .border(0.6.dp, Color.White.copy(alpha = 0.18f), pillShape),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center,
+                                            modifier = Modifier.fillMaxSize(),
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.play),
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(19.dp),
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = stringResource(R.string.play),
+                                                color = Color.White,
+                                                fontSize = 15.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                        }
+                                    }
+
+                                    Surface(
+                                        onClick = {
+                                            if (!isListenTogetherGuest && filteredSongs.isNotEmpty()) {
+                                                playerConnection.service.getAutomix(playlistId)
+                                                playerConnection.playQueue(
+                                                    ListQueue(
+                                                        title = albumWithSongs.album.title,
+                                                        items = filteredSongs.shuffled().map(Song::toMediaItem),
+                                                    ),
+                                                )
+                                            }
+                                        },
+                                        interactionSource = shuffleInteraction,
+                                        color = Color.White.copy(alpha = 0.16f),
+                                        shape = pillShape,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .applePressScale(shuffleInteraction, pressedScale = 0.96f)
+                                            .border(0.6.dp, Color.White.copy(alpha = 0.18f), pillShape),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center,
+                                            modifier = Modifier.fillMaxSize(),
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.shuffle),
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(19.dp),
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = stringResource(R.string.shuffle),
+                                                color = Color.White,
+                                                fontSize = 15.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                            )
+                                        }
+                                    }
+
                                     Surface(
                                         onClick = {
                                             database.query {
@@ -355,12 +448,12 @@ fun AlbumScreen(
                                             }
                                         },
                                         interactionSource = likeInteraction,
-                                        shape = CircleShape,
+                                        shape = pillShape,
                                         color = Color.White.copy(alpha = 0.16f),
                                         modifier = Modifier
                                             .size(48.dp)
-                                            .applePressScale(likeInteraction, pressedScale = 0.91f)
-                                            .border(0.5.dp, Color.White.copy(alpha = 0.20f), CircleShape),
+                                            .applePressScale(likeInteraction, pressedScale = 0.92f)
+                                            .border(0.6.dp, Color.White.copy(alpha = 0.18f), pillShape),
                                     ) {
                                         Box(
                                             modifier = Modifier.fillMaxSize(),
@@ -376,87 +469,8 @@ fun AlbumScreen(
                                                         },
                                                     ),
                                                 contentDescription = null,
-                                                tint =
-                                                    if (albumWithSongs.album.bookmarkedAt != null) {
-                                                        Color(0xFFFF453A)
-                                                    } else {
-                                                        Color.White
-                                                    },
-                                                modifier = Modifier.size(22.dp),
-                                            )
-                                        }
-                                    }
-
-                                    // Play Wide White Pill Button
-                                    Surface(
-                                        onClick = {
-                                            if (!isListenTogetherGuest) {
-                                                playerConnection.service.getAutomix(playlistId)
-                                                playerConnection.playQueue(
-                                                    LocalAlbumRadio(albumWithSongs),
-                                                )
-                                            }
-                                        },
-                                        interactionSource = playInteraction,
-                                        color = Color.White,
-                                        shape = CircleShape,
-                                        modifier = Modifier
-                                            .height(48.dp)
-                                            .widthIn(min = 148.dp)
-                                            .applePressScale(playInteraction, pressedScale = 0.95f),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 28.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.Center,
-                                        ) {
-                                            Icon(
-                                                painter = painterResource(R.drawable.play),
-                                                contentDescription = null,
-                                                tint = Color.Black,
-                                                modifier = Modifier.size(20.dp),
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = stringResource(R.string.play),
-                                                color = Color.Black,
-                                                fontSize = 15.sp,
-                                                fontWeight = FontWeight.Bold,
-                                            )
-                                        }
-                                    }
-
-                                    // Menu Button
-                                    Surface(
-                                        onClick = {
-                                            menuState.show {
-                                                AlbumMenu(
-                                                    originalAlbum =
-                                                        Album(
-                                                            albumWithSongs.album,
-                                                            albumWithSongs.artists,
-                                                        ),
-                                                    onDismiss = menuState::dismiss,
-                                                )
-                                            }
-                                        },
-                                        interactionSource = moreInteraction,
-                                        shape = CircleShape,
-                                        color = Color.White.copy(alpha = 0.16f),
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .applePressScale(moreInteraction, pressedScale = 0.91f)
-                                            .border(0.5.dp, Color.White.copy(alpha = 0.20f), CircleShape),
-                                    ) {
-                                        Box(
-                                            modifier = Modifier.fillMaxSize(),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(
-                                                imageVector = com.songfy.ui.icons.SongfyIcons.Ellipsis,
-                                                contentDescription = null,
                                                 tint = Color.White,
-                                                modifier = Modifier.size(20.dp),
+                                                modifier = Modifier.size(21.dp),
                                             )
                                         }
                                     }
@@ -465,6 +479,18 @@ fun AlbumScreen(
                         }
 
             if (filteredSongs.isNotEmpty()) {
+                val primaryArtistNames = albumWithSongs.artists.map { it.name.lowercase() }.toSet()
+
+                item(key = "tracks_top_divider") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp)
+                            .height(0.5.dp)
+                            .background(Color.White.copy(alpha = 0.12f)),
+                    )
+                }
+
                 itemsIndexed(
                     items = filteredSongs,
                     key = { index, song -> "${song.id}_$index" },
@@ -476,14 +502,117 @@ fun AlbumScreen(
                             selection.remove(song.id)
                         }
                     }
+                    val isActiveTrack = song.id == mediaMetadata?.id
+                    val trackArtistNames = song.orderedArtists.map { it.name }
+                    val showArtistSubtitle =
+                        trackArtistNames.isNotEmpty() &&
+                            trackArtistNames.map { it.lowercase() }.toSet() != primaryArtistNames
 
-                    SongListItem(
-                        song = song,
-                        albumIndex = index + 1,
-                        isActive = song.id == mediaMetadata?.id,
-                        isPlaying = isPlaying,
-                        showInLibraryIcon = true,
-                        trailingContent = {
+                    Column(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .animateItem(),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        if (isActiveTrack) Color.White.copy(alpha = 0.08f) else Color.Transparent,
+                                    )
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (inSelectMode) {
+                                                onCheckedChange(song.id !in selection)
+                                            } else if (!isListenTogetherGuest) {
+                                                if (isActiveTrack) {
+                                                    playerConnection.togglePlayPause()
+                                                } else {
+                                                    playerConnection.service.getAutomix(playlistId)
+                                                    playerConnection.playQueue(
+                                                        LocalAlbumRadio(albumWithSongs, startIndex = index),
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onLongClick = {
+                                            if (!inSelectMode) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                inSelectMode = true
+                                                onCheckedChange(true)
+                                            }
+                                        },
+                                    )
+                                    .padding(start = 20.dp, end = 8.dp, top = 11.dp, bottom = 11.dp),
+                        ) {
+                            // Track index / active indicator
+                            Box(
+                                modifier = Modifier.width(28.dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (isActiveTrack) {
+                                    Icon(
+                                        painter = painterResource(if (isPlaying) R.drawable.graphic_eq else R.drawable.pause),
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                } else {
+                                    Text(
+                                        text = (index + 1).toString(),
+                                        color = Color.White.copy(alpha = 0.50f),
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.width(4.dp))
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = song.song.title,
+                                        color = if (isActiveTrack) Color.White else Color.White.copy(alpha = 0.92f),
+                                        fontSize = 15.5.sp,
+                                        fontWeight = if (isActiveTrack) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    if (song.song.explicit) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .background(
+                                                    Color.White.copy(alpha = 0.22f),
+                                                    RoundedCornerShape(3.dp),
+                                                )
+                                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                                        ) {
+                                            Text(
+                                                text = "E",
+                                                color = Color.White.copy(alpha = 0.85f),
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                    }
+                                }
+                                if (showArtistSubtitle) {
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = trackArtistNames.joinToString(", "),
+                                        color = Color.White.copy(alpha = 0.58f),
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+
                             if (inSelectMode) {
                                 Checkbox(
                                     checked = song.id in selection,
@@ -503,40 +632,67 @@ fun AlbumScreen(
                                     Icon(
                                         imageVector = com.songfy.ui.icons.SongfyIcons.Ellipsis,
                                         contentDescription = null,
-                                        tint = Color.White.copy(alpha = 0.7f),
+                                        tint = Color.White.copy(alpha = 0.68f),
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
                             }
-                        },
-                        modifier =
-                            Modifier
+                        }
+
+                        if (index < filteredSongs.lastIndex) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 52.dp, end = 20.dp)
+                                    .height(0.5.dp)
+                                    .background(Color.White.copy(alpha = 0.10f)),
+                            )
+                        }
+                    }
+                }
+
+                item(key = "album_footer") {
+                    val totalDuration = filteredSongs.sumOf { it.song.duration }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
                                 .fillMaxWidth()
-                                .animateItem()
-                                .combinedClickable(
-                                    onClick = {
-                                        if (inSelectMode) {
-                                            onCheckedChange(song.id !in selection)
-                                        } else if (!isListenTogetherGuest) {
-                                            if (song.id == mediaMetadata?.id) {
-                                                playerConnection.togglePlayPause()
-                                            } else {
-                                                playerConnection.service.getAutomix(playlistId)
-                                                playerConnection.playQueue(
-                                                    LocalAlbumRadio(albumWithSongs, startIndex = index),
-                                                )
-                                            }
-                                        }
-                                    },
-                                    onLongClick = {
-                                        if (!inSelectMode) {
-                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            inSelectMode = true
-                                            onCheckedChange(true)
-                                        }
-                                    },
-                                ),
-                    )
+                                .height(0.5.dp)
+                                .background(Color.White.copy(alpha = 0.12f)),
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        albumWithSongs.album.year?.let { year ->
+                            Text(
+                                text = year.toString(),
+                                color = Color.White.copy(alpha = 0.50f),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Normal,
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                        }
+                        Text(
+                            text = buildString {
+                                append(
+                                    pluralStringResource(
+                                        R.plurals.n_song,
+                                        filteredSongs.size,
+                                        filteredSongs.size,
+                                    ),
+                                )
+                                if (totalDuration > 0) {
+                                    append(", ")
+                                    append(makeTimeString(totalDuration * 1000L))
+                                }
+                            },
+                            color = Color.White.copy(alpha = 0.50f),
+                            fontSize = 13.sp,
+                        )
+                        Spacer(modifier = Modifier.height(20.dp))
+                    }
                 }
             }
 
@@ -593,11 +749,12 @@ fun AlbumScreen(
             }
         }
     }
+                }
 
             }
         }
 
-        CompositionLocalProvider(LocalSongfyBackdrop provides backdrop) {
+        CompositionLocalProvider(LocalSongfyBackdrop provides if (useBackdrop) backdrop else null) {
             PlaylistFloatingTopBar(
                 title = albumWithSongs?.album?.title.orEmpty(),
                 showTitle = showTopTitle,
@@ -636,88 +793,26 @@ fun AlbumScreen(
                     }
                 },
                 onSearchClick = null,
-                onShareClick = null,
-                onMoreClick = {
-                    if (albumWithSongs != null) {
-                        showAlbumPopup = !showAlbumPopup
+                onShareClick = {
+                    albumWithSongs?.album?.playlistId?.let { plId ->
+                        val intent = Intent().apply {
+                            action = Intent.ACTION_SEND
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, SongfyLinks.playlistUrl(plId))
+                        }
+                        context.startActivity(Intent.createChooser(intent, null))
                     }
                 },
-            )
-
-            val currentAws = albumWithSongs
-            val albumPopupActions = remember(currentAws, downloadState) {
-                buildList {
-                    if (currentAws != null && currentAws.songs.isNotEmpty()) {
-                        add(
-                            GlassPopupMenuAction(
-                                iconRes = R.drawable.playlist_play,
-                                label = context.getString(R.string.play_next),
-                                onClick = {
-                                    playerConnection.playNext(currentAws.songs.map { it.toMediaItem() })
-                                },
-                            ),
-                        )
-                        add(
-                            GlassPopupMenuAction(
-                                iconRes = R.drawable.queue_music,
-                                label = context.getString(R.string.add_to_queue),
-                                onClick = {
-                                    playerConnection.addToQueue(currentAws.songs.map { it.toMediaItem() })
-                                },
-                            ),
-                        )
-                        add(
-                            GlassPopupMenuAction(
-                                iconRes = when (downloadState) {
-                                    Download.STATE_COMPLETED -> R.drawable.offline
-                                    else -> R.drawable.download
-                                },
-                                label = when (downloadState) {
-                                    Download.STATE_COMPLETED -> context.getString(R.string.remove_download)
-                                    Download.STATE_DOWNLOADING -> context.getString(R.string.downloading)
-                                    else -> context.getString(R.string.action_download)
-                                },
-                                onClick = {
-                                    when (downloadState) {
-                                        Download.STATE_COMPLETED, Download.STATE_DOWNLOADING -> {
-                                            currentAws.songs.forEach { song ->
-                                                DownloadService.sendRemoveDownload(
-                                                    context,
-                                                    ExoDownloadService::class.java,
-                                                    song.id,
-                                                    false,
-                                                )
-                                            }
-                                        }
-                                        else -> {
-                                            currentAws.songs.forEach { downloadUtil.download(it) }
-                                        }
-                                    }
-                                },
-                            ),
-                        )
-                        add(
-                            GlassPopupMenuAction(
-                                iconRes = R.drawable.more_horiz,
-                                label = context.getString(R.string.more_options),
-                                onClick = {
-                                    menuState.show {
-                                        AlbumMenu(
-                                            originalAlbum = Album(currentAws.album, currentAws.artists),
-                                            onDismiss = menuState::dismiss,
-                                        )
-                                    }
-                                },
-                            ),
-                        )
+                onMoreClick = {
+                    albumWithSongs?.let { aws ->
+                        menuState.show {
+                            AlbumMenu(
+                                originalAlbum = Album(aws.album, aws.artists),
+                                onDismiss = menuState::dismiss,
+                            )
+                        }
                     }
-                }
-            }
-
-            PlaylistGlassPopupMenu(
-                expanded = showAlbumPopup,
-                onDismissRequest = { showAlbumPopup = false },
-                actions = albumPopupActions,
+                },
             )
         }
     }

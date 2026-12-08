@@ -6,8 +6,25 @@ object DiscordDefaults {
     const val BUTTON1_LABEL = "Listen on YouTube Music"
     const val BUTTON1_URL_TEMPLATE = "https://music.youtube.com/watch?v={song.id}"
 
-    const val BUTTON2_LABEL = "Visit Metrolist"
-    const val BUTTON2_URL = "https://github.com/MetrolistGroup/Metrolist"
+    const val BUTTON2_LABEL = "Visit Songfy"
+    const val BUTTON2_URL = "https://rasya457.github.io/Songfy"
+
+    private const val LEGACY_BUTTON2_LABEL = "Visit Metrolist"
+    private const val LEGACY_BUTTON2_URL = "https://github.com/MetrolistGroup/Metrolist"
+
+    fun normalizeButton2Label(label: String): String =
+        if (label.isBlank() || label.equals(LEGACY_BUTTON2_LABEL, ignoreCase = true)) {
+            BUTTON2_LABEL
+        } else {
+            label
+        }
+
+    fun normalizeButton2Url(url: String): String =
+        if (url.isBlank() || url.equals(LEGACY_BUTTON2_URL, ignoreCase = true)) {
+            BUTTON2_URL
+        } else {
+            url
+        }
 
     const val STATE_TEMPLATE = "{artist.name}"
     const val DETAILS_TEMPLATE = "{song.name}"

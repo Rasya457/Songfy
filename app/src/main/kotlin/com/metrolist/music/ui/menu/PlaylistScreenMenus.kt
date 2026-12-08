@@ -73,7 +73,6 @@ fun LocalPlaylistMenu(
             Download.STATE_COMPLETED -> {
                 Material3MenuItemData(
                     title = { Text(stringResource(R.string.remove_download)) },
-                    description = { Text(stringResource(R.string.remove_download_playlist_desc)) },
                     icon = {
                         Icon(
                             painter = painterResource(R.drawable.offline),
@@ -90,7 +89,6 @@ fun LocalPlaylistMenu(
             Download.STATE_QUEUED, Download.STATE_DOWNLOADING -> {
                 Material3MenuItemData(
                     title = { Text(stringResource(R.string.downloading)) },
-                    description = { Text(stringResource(R.string.download_in_progress_desc)) },
                     icon = {
                         CircularProgressIndicator(
                             modifier = Modifier.size(24.dp),
@@ -107,7 +105,6 @@ fun LocalPlaylistMenu(
             else -> {
                 Material3MenuItemData(
                     title = { Text(stringResource(R.string.action_download)) },
-                    description = { Text(stringResource(R.string.download_playlist_desc)) },
                     icon = {
                         Icon(
                             painter = painterResource(R.drawable.download),
@@ -129,7 +126,6 @@ fun LocalPlaylistMenu(
             add(
                 Material3MenuItemData(
                     title = { Text(stringResource(R.string.edit)) },
-                    description = { Text(stringResource(R.string.edit_playlist)) },
                     icon = {
                         Icon(
                             painter = painterResource(R.drawable.edit),
@@ -147,7 +143,6 @@ fun LocalPlaylistMenu(
                 add(
                     Material3MenuItemData(
                         title = { Text(stringResource(R.string.add_to_queue)) },
-                        description = { Text(stringResource(R.string.add_to_queue_desc)) },
                         icon = {
                             Icon(
                                 painter = painterResource(R.drawable.queue_music),
@@ -167,7 +162,6 @@ fun LocalPlaylistMenu(
             add(
                 Material3MenuItemData(
                     title = { Text(stringResource(R.string.share)) },
-                    description = { Text(stringResource(R.string.share_playlist_desc)) },
                     icon = {
                         Icon(
                             painter = painterResource(R.drawable.share),
@@ -211,7 +205,6 @@ fun LocalPlaylistMenu(
             add(
                 Material3MenuItemData(
                     title = { Text(stringResource(R.string.delete)) },
-                    description = { Text(stringResource(R.string.delete_playlist_desc)) },
                     icon = {
                         Icon(
                             painter = painterResource(R.drawable.delete),
@@ -226,7 +219,7 @@ fun LocalPlaylistMenu(
             )
         }
 
-    Material3MenuGroup(items = menuItems)
+    Material3MenuGroup(items = menuItems, showDivider = false)
     androidx.compose.foundation.layout.Spacer(
         modifier = Modifier.padding(bottom = 24.dp),
     )
@@ -315,7 +308,6 @@ fun AutoPlaylistMenu(
             Download.STATE_COMPLETED -> {
                 Material3MenuItemData(
                     title = { Text(stringResource(R.string.remove_download)) },
-                    description = { Text(stringResource(R.string.remove_download_playlist_desc)) },
                     icon = {
                         Icon(
                             painter = painterResource(R.drawable.offline),
@@ -332,7 +324,6 @@ fun AutoPlaylistMenu(
             Download.STATE_QUEUED, Download.STATE_DOWNLOADING -> {
                 Material3MenuItemData(
                     title = { Text(stringResource(R.string.downloading)) },
-                    description = { Text(stringResource(R.string.download_in_progress_desc)) },
                     icon = {
                         CircularProgressIndicator(
                             modifier = Modifier.size(24.dp),
@@ -349,7 +340,6 @@ fun AutoPlaylistMenu(
             else -> {
                 Material3MenuItemData(
                     title = { Text(stringResource(R.string.action_download)) },
-                    description = { Text(stringResource(R.string.download_playlist_desc)) },
                     icon = {
                         Icon(
                             painter = painterResource(R.drawable.download),
@@ -365,12 +355,12 @@ fun AutoPlaylistMenu(
         }
 
     Material3MenuGroup(
+        showDivider = false,
         items =
             listOfNotNull(
                 if (!isGuest) {
                     Material3MenuItemData(
                         title = { Text(stringResource(R.string.add_to_queue)) },
-                        description = { Text(stringResource(R.string.add_to_queue_desc)) },
                         icon = {
                             Icon(
                                 painter = painterResource(R.drawable.queue_music),
@@ -495,7 +485,6 @@ fun TopPlaylistMenu(
             Download.STATE_COMPLETED -> {
                 Material3MenuItemData(
                     title = { Text(stringResource(R.string.remove_download)) },
-                    description = { Text(stringResource(R.string.remove_download_playlist_desc)) },
                     icon = {
                         Icon(
                             painter = painterResource(R.drawable.offline),
@@ -512,7 +501,6 @@ fun TopPlaylistMenu(
             Download.STATE_QUEUED, Download.STATE_DOWNLOADING -> {
                 Material3MenuItemData(
                     title = { Text(stringResource(R.string.downloading)) },
-                    description = { Text(stringResource(R.string.download_in_progress_desc)) },
                     icon = {
                         CircularProgressIndicator(
                             modifier = Modifier.size(24.dp),
@@ -529,7 +517,6 @@ fun TopPlaylistMenu(
             else -> {
                 Material3MenuItemData(
                     title = { Text(stringResource(R.string.action_download)) },
-                    description = { Text(stringResource(R.string.download_playlist_desc)) },
                     icon = {
                         Icon(
                             painter = painterResource(R.drawable.download),
@@ -545,12 +532,12 @@ fun TopPlaylistMenu(
         }
 
     Material3MenuGroup(
+        showDivider = false,
         items =
             listOfNotNull(
                 if (!isGuest) {
                     Material3MenuItemData(
                         title = { Text(stringResource(R.string.add_to_queue)) },
-                        description = { Text(stringResource(R.string.add_to_queue_desc)) },
                         icon = {
                             Icon(
                                 painter = painterResource(R.drawable.queue_music),
@@ -659,7 +646,6 @@ fun CachePlaylistMenu(
             Download.STATE_COMPLETED -> {
                 Material3MenuItemData(
                     title = { Text(stringResource(R.string.remove_download)) },
-                    description = { Text(stringResource(R.string.remove_download_playlist_desc)) },
                     icon = {
                         Icon(
                             painter = painterResource(R.drawable.offline),
@@ -676,7 +662,6 @@ fun CachePlaylistMenu(
             Download.STATE_QUEUED, Download.STATE_DOWNLOADING -> {
                 Material3MenuItemData(
                     title = { Text(stringResource(R.string.downloading)) },
-                    description = { Text(stringResource(R.string.download_in_progress_desc)) },
                     icon = {
                         CircularProgressIndicator(
                             modifier = Modifier.size(24.dp),
@@ -693,7 +678,6 @@ fun CachePlaylistMenu(
             else -> {
                 Material3MenuItemData(
                     title = { Text(stringResource(R.string.action_download)) },
-                    description = { Text(stringResource(R.string.download_playlist_desc)) },
                     icon = {
                         Icon(
                             painter = painterResource(R.drawable.download),
@@ -709,12 +693,12 @@ fun CachePlaylistMenu(
         }
 
     Material3MenuGroup(
+        showDivider = false,
         items =
             listOfNotNull(
                 if (!isGuest) {
                     Material3MenuItemData(
                         title = { Text(stringResource(R.string.add_to_queue)) },
-                        description = { Text(stringResource(R.string.add_to_queue_desc)) },
                         icon = {
                             Icon(
                                 painter = painterResource(R.drawable.queue_music),

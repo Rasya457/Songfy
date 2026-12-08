@@ -19,6 +19,7 @@ import coil3.disk.directory
 import coil3.memory.MemoryCache
 import coil3.request.CachePolicy
 import coil3.request.allowHardware
+import coil3.request.allowRgb565
 import coil3.request.crossfade
 import com.metrolist.innertube.YouTube
 import com.metrolist.innertube.models.ArtistConjunctions
@@ -261,10 +262,13 @@ class App :
                     am?.getMemoryInfo(info)
                     info.totalMem in 1L until 4_600_000_000L
                 }.getOrDefault(false)
+                if (isLowRam) {
+                    allowRgb565(true)
+                }
                 memoryCache {
                     MemoryCache
                         .Builder()
-                        .maxSizePercent(context, if (isLowRam) 0.15 else 0.25)
+                        .maxSizePercent(context, if (isLowRam) 0.14 else 0.25)
                         .build()
                 }
                 if (cacheSize == 0) {

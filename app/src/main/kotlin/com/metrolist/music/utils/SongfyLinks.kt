@@ -21,6 +21,10 @@ object SongfyLinks {
     fun artistUrl(channelId: String?): String =
         channelId?.takeIf { it.isNotBlank() }?.let { "$BASE_URL/channel/$it" } ?: BASE_URL
 
+    fun listenUrl(roomCode: String): String = "$BASE_URL/listen?code=$roomCode"
+
+    fun listenDeepLink(roomCode: String): String = "$SCHEME://listen?code=$roomCode"
+
     fun fromYouTubeUrl(url: String): String =
         when {
             url.startsWith("https://music.youtube.com/") ->

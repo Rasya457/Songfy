@@ -143,9 +143,10 @@ fun QueueMenu(
                     modifier = Modifier
                         .height(ListItemHeight)
                         .clickable {
-                            navController.navigate("artist/${artist.id}")
                             showSelectArtistDialog = false
-                            playerBottomSheetState.collapseSoft()
+                            playerBottomSheetState.collapseSoftAndThen {
+                                navController.navigate("artist/${artist.id}") { launchSingleTop = true }
+                            }
                             onDismiss()
                         }
                         .padding(horizontal = 12.dp),
@@ -489,8 +490,9 @@ fun QueueMenu(
                                 },
                                 onClick = {
                                     if (mediaMetadata.artists.size == 1) {
-                                        navController.navigate("artist/${mediaMetadata.artists[0].id}")
-                                        playerBottomSheetState.collapseSoft()
+                                        playerBottomSheetState.collapseSoftAndThen {
+                                            navController.navigate("artist/${mediaMetadata.artists[0].id}") { launchSingleTop = true }
+                                        }
                                         onDismiss()
                                     } else {
                                         showSelectArtistDialog = true
@@ -518,8 +520,9 @@ fun QueueMenu(
                                     )
                                 },
                                 onClick = {
-                                    navController.navigate("album/${mediaMetadata.album.id}")
-                                    playerBottomSheetState.collapseSoft()
+                                    playerBottomSheetState.collapseSoftAndThen {
+                                        navController.navigate("album/${mediaMetadata.album.id}") { launchSingleTop = true }
+                                    }
                                     onDismiss()
                                 }
                             )
@@ -563,8 +566,7 @@ fun QueueMenu(
                     )
                     add(
                         Material3MenuItemData(
-                            title = { Text(text = stringResource(R.string.details)) },
-                            description = { Text(text = stringResource(R.string.details_desc)) },
+                            title = { Text(text = stringResource(R.string.song_info)) },
                             icon = {
                                 Icon(
                                     painter = painterResource(R.drawable.info),
