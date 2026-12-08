@@ -2059,8 +2059,9 @@ fun MornyeNowPlaying(
                             "album" -> {
                                 val albumId = meta.album?.id
                                 if (!albumId.isNullOrBlank()) {
-                                    navController.navigate("album/$albumId")
-                                    state.collapseSoft()
+                                    state.collapseSoftAndThen {
+                                        navController.navigate("album/$albumId") { launchSingleTop = true }
+                                    }
                                 } else {
                                     Toast.makeText(context, "Album tidak tersedia", Toast.LENGTH_SHORT).show()
                                 }
@@ -2068,8 +2069,9 @@ fun MornyeNowPlaying(
                             "artist" -> {
                                 val artistId = meta.artists.firstOrNull()?.id
                                 if (!artistId.isNullOrBlank()) {
-                                    navController.navigate("artist/$artistId")
-                                    state.collapseSoft()
+                                    state.collapseSoftAndThen {
+                                        navController.navigate("artist/$artistId") { launchSingleTop = true }
+                                    }
                                 } else {
                                     Toast.makeText(context, "Artis tidak tersedia", Toast.LENGTH_SHORT).show()
                                 }
@@ -2078,8 +2080,9 @@ fun MornyeNowPlaying(
                                 showSleepTimerDialog = true
                             }
                             "equalizer" -> {
-                                navController.navigate("equalizer")
-                                state.collapseSoft()
+                                state.collapseSoftAndThen {
+                                    navController.navigate("equalizer") { launchSingleTop = true }
+                                }
                             }
                             "keep_screen_on" -> {
                                 keepScreenOn = !keepScreenOn

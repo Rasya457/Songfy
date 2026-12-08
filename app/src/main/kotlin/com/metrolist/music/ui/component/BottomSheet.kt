@@ -474,6 +474,14 @@ class BottomSheetState internal constructor(
         collapse(settleSpring(response = 0.44f))
     }
 
+    fun collapseSoftAndThen(delayMs: Long = 160L, action: () -> Unit) {
+        collapseSoft()
+        coroutineScope.launch {
+            kotlinx.coroutines.delay(delayMs)
+            action()
+        }
+    }
+
     fun expandSoft() {
         expand(settleSpring(response = 0.46f))
     }

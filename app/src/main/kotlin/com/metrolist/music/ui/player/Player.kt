@@ -1105,7 +1105,7 @@ fun BottomSheetPlayer(
                                                     isListenTogetherGuest ->
                                                         if (isMuted) R.drawable.volume_off else R.drawable.volume_up
                                                     playbackState == STATE_ENDED -> R.drawable.replay
-                                                    else -> R.drawable.play
+                                                    else -> R.drawable.ic_apple_play
                                                 },
                                             ),
                                         contentDescription = null,
@@ -1147,8 +1147,9 @@ fun BottomSheetPlayer(
                                                 ?: currentSong?.album?.id
                                                 ?: currentSong?.song?.albumId
                                             if (albumId != null) {
-                                                navController.navigate("album/$albumId")
-                                                state.collapseSoft()
+                                                state.collapseSoftAndThen {
+                                                    navController.navigate("album/$albumId") { launchSingleTop = true }
+                                                }
                                             }
                                         },
                                         onLongClick = {
@@ -1224,8 +1225,9 @@ fun BottomSheetPlayer(
                                                             ?.let { ann ->
                                                                 val artistId = ann.item
                                                                 if (artistId.isNotBlank()) {
-                                                                    navController.navigate("artist/$artistId")
-                                                                    state.collapseSoft()
+                                                                    state.collapseSoftAndThen {
+                                                                        navController.navigate("artist/$artistId") { launchSingleTop = true }
+                                                                    }
                                                                 }
                                                             }
                                                     }
@@ -1761,7 +1763,7 @@ fun BottomSheetPlayer(
                                         .weight(backButtonWeight),
                             ) {
                                 Icon(
-                                    painter = painterResource(R.drawable.skip_previous),
+                                    painter = painterResource(R.drawable.ic_apple_backward),
                                     contentDescription = null,
                                     modifier = Modifier.size(32.dp),
                                 )
@@ -1811,7 +1813,7 @@ fun BottomSheetPlayer(
                                                 if (isListenTogetherGuest) {
                                                     if (isMuted) R.drawable.volume_off else R.drawable.volume_up
                                                 } else {
-                                                    if (effectiveIsPlaying) R.drawable.pause else R.drawable.play
+                                                    if (effectiveIsPlaying) R.drawable.ic_apple_pause else R.drawable.ic_apple_play
                                                 },
                                             ),
                                         contentDescription =
@@ -1853,7 +1855,7 @@ fun BottomSheetPlayer(
                                         .weight(nextButtonWeight),
                             ) {
                                 Icon(
-                                    painter = painterResource(R.drawable.skip_next),
+                                    painter = painterResource(R.drawable.ic_apple_forward),
                                     contentDescription = null,
                                     modifier = Modifier.size(32.dp),
                                 )
@@ -1893,7 +1895,7 @@ fun BottomSheetPlayer(
 
                             Box(modifier = Modifier.weight(1f)) {
                                 ResizableIconButton(
-                                    icon = R.drawable.skip_previous,
+                                    icon = R.drawable.ic_apple_backward,
                                     enabled = canSkipPrevious && !isListenTogetherGuest,
                                     color = TextBackgroundColor,
                                     modifier =
@@ -1943,9 +1945,9 @@ fun BottomSheetPlayer(
                                             ) {
                                                 R.drawable.replay
                                             } else if (effectiveIsPlaying) {
-                                                R.drawable.pause
+                                                R.drawable.ic_apple_pause
                                             } else {
-                                                R.drawable.play
+                                                R.drawable.ic_apple_play
                                             },
                                         ),
                                     contentDescription = null,
@@ -1961,7 +1963,7 @@ fun BottomSheetPlayer(
 
                             Box(modifier = Modifier.weight(1f)) {
                                 ResizableIconButton(
-                                    icon = R.drawable.skip_next,
+                                    icon = R.drawable.ic_apple_forward,
                                     enabled = canSkipNext && !isListenTogetherGuest,
                                     color = TextBackgroundColor,
                                     modifier =

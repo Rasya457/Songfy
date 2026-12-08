@@ -714,7 +714,7 @@ private fun NewMiniPlayerPlayButton(
                             } else if (playbackState == Player.STATE_ENDED) {
                                 R.drawable.replay
                             } else {
-                                R.drawable.play
+                                R.drawable.ic_apple_play
                             },
                         ),
                     contentDescription = null,
@@ -979,7 +979,7 @@ private fun LegacyMiniPlayer(
                 enabled = canSkipNext && !isListenTogetherGuest,
                 onClick = if (isListenTogetherGuest) ({}) else ({ playerConnection.seekToNext() }),
             ) {
-                Icon(painter = painterResource(R.drawable.skip_next), contentDescription = null)
+                Icon(painter = painterResource(R.drawable.ic_apple_forward), contentDescription = null)
             }
         }
 
@@ -994,7 +994,7 @@ private fun LegacyMiniPlayer(
                 Icon(
                     painter =
                         painterResource(
-                            if (offsetXAnimatable.value > 0) R.drawable.skip_previous else R.drawable.skip_next,
+                            if (offsetXAnimatable.value > 0) R.drawable.ic_apple_backward else R.drawable.ic_apple_forward,
                         ),
                     contentDescription = null,
                     tint =
@@ -1044,8 +1044,8 @@ private fun LegacyPlayPauseButton(
                     when {
                         isListenTogetherGuest -> if (isMuted) R.drawable.volume_off else R.drawable.volume_up
                         playbackState == Player.STATE_ENDED -> R.drawable.replay
-                        effectiveIsPlaying -> R.drawable.pause
-                        else -> R.drawable.play
+                        effectiveIsPlaying -> R.drawable.ic_apple_pause
+                        else -> R.drawable.ic_apple_play
                     },
                 ),
             contentDescription = null,

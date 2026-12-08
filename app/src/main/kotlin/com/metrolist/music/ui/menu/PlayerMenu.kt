@@ -204,10 +204,11 @@ fun PlayerMenu(
                             .fillParentMaxWidth()
                             .height(ListItemHeight)
                             .clickable {
-                                navController.navigate("artist/${artist.id}")
                                 showSelectArtistDialog = false
-                                playerBottomSheetState.collapseSoft()
                                 onDismiss()
+                                playerBottomSheetState.collapseSoftAndThen {
+                                    navController.navigate("artist/${artist.id}") { launchSingleTop = true }
+                                }
                             }.padding(horizontal = 24.dp),
                 ) {
                     Text(
@@ -411,9 +412,11 @@ fun PlayerMenu(
                                     },
                                     onClick = {
                                         if (mediaMetadata.artists.size == 1) {
-                                            navController.navigate("artist/${mediaMetadata.artists[0].id}")
-                                            playerBottomSheetState.collapseSoft()
+                                            val artistId = mediaMetadata.artists[0].id
                                             onDismiss()
+                                            playerBottomSheetState.collapseSoftAndThen {
+                                                navController.navigate("artist/$artistId") { launchSingleTop = true }
+                                            }
                                         } else {
                                             showSelectArtistDialog = true
                                         }
@@ -440,13 +443,15 @@ fun PlayerMenu(
                                         )
                                     },
                                     onClick = {
-                                        if (isPodcast) {
-                                            navController.navigate("online_podcast/${mediaMetadata.album.id}")
+                                        val targetRoute = if (isPodcast) {
+                                            "online_podcast/${mediaMetadata.album.id}"
                                         } else {
-                                            navController.navigate("album/${mediaMetadata.album.id}")
+                                            "album/${mediaMetadata.album.id}"
                                         }
-                                        playerBottomSheetState.collapseSoft()
                                         onDismiss()
+                                        playerBottomSheetState.collapseSoftAndThen {
+                                            navController.navigate(targetRoute) { launchSingleTop = true }
+                                        }
                                     },
                                 ),
                             )
@@ -687,8 +692,10 @@ fun PlayerMenu(
                                         )
                                     },
                                     onClick = {
-                                        navController.navigate("equalizer")
                                         onDismiss()
+                                        playerBottomSheetState.collapseSoftAndThen {
+                                            navController.navigate("equalizer") { launchSingleTop = true }
+                                        }
                                     },
                                 ),
                             )
