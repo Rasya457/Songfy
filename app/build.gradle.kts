@@ -325,6 +325,7 @@ dependencies {
     implementation(libs.media3)
     implementation(libs.media3.ui)
     implementation(libs.media3.session)
+    implementation(libs.media3.hls)
     implementation(libs.media3.okhttp)
 
     // Google Cast - only included in GMS flavor (not available in F-Droid/FOSS builds)

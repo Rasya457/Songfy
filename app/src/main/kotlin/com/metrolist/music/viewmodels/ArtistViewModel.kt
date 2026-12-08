@@ -66,6 +66,9 @@ class ArtistViewModel @Inject constructor(
     val artistId = savedStateHandle.get<String>("artistId")!!
     private val isPodcastChannel = savedStateHandle.get<Boolean>("isPodcastChannel") ?: false
     var artistPage by mutableStateOf<ArtistPage?>(null)
+    var motionVideoUrl by mutableStateOf<String?>(null)
+        private set
+    private var lastMotionArtistQuery: String? = null
 
     // Track API subscription state separately
     private val _apiSubscribed = MutableStateFlow<Boolean?>(null)
@@ -137,6 +140,22 @@ class ArtistViewModel @Inject constructor(
             }
         } catch (e: Exception) {
             reportException(e)
+        }
+    }
+
+    fun loadMotionVideoIfNeeded(artistName: String?) {
+        val cleaned = artistName?.trim().orEmpty()
+        if (cleaned.isEmpty() || cleaned == lastMotionArtistQuery) return
+        lastMotionArtistQuery = cleaned
+        viewModelScope.launch(Dispatchers.IO) {
+            com.metrolist.paxsenix.Paxsenix.init(context)
+            val url = runCatching { com.metrolist.paxsenix.Paxsenix.getArtistMotionVideoUrl(cleaned) }.getOrNull()
+            Timber.d("Artist motion video for '$cleaned': ${url != null}")
+            if (url != null) {
+                withContext(Dispatchers.Main) {
+                    motionVideoUrl = url
+                }
+            }
         }
     }
 

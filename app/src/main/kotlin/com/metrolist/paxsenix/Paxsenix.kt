@@ -21,9 +21,13 @@ import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import timber.log.Timber
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
 object Paxsenix {
@@ -78,6 +82,7 @@ object Paxsenix {
 
     private const val APPLE_MUSIC_API_BASE = "https://amp-api.music.apple.com/v1/catalog/us"
 
+    private val artistMotionCache = ConcurrentHashMap<String, String>()
     private val appleJson = Json { ignoreUnknownKeys = true }
     @Volatile
     private var appleTokenManager: AppleTokenManager? = null
@@ -118,6 +123,119 @@ object Paxsenix {
             }
         }
         return cleaned.trim()
+    }
+
+    suspend fun getArtistMotionVideoUrl(artistName: String): String? {
+        val cleaned = cleanArtist(artistName)
+        if (cleaned.isBlank() || client == null) return null
+        val cacheKey = cleaned.lowercase(Locale.ROOT)
+        artistMotionCache[cacheKey]?.let { cached ->
+            return cached.ifEmpty { null }
+        }
+
+        val url = runCatching {
+            val token = tokenManager.getToken()
+            fetchArtistMotionWithToken(token, cleaned)
+        }.getOrElse { e ->
+            if (e is ClientRequestException && e.response.status.value == 401) {
+                tokenManager.clearToken()
+                runCatching {
+                    fetchArtistMotionWithToken(tokenManager.getToken(), cleaned)
+                }.getOrNull()
+            } else {
+                Timber.d(e, "Apple Music artist motion lookup failed for $cleaned")
+                null
+            }
+        }
+
+        artistMotionCache[cacheKey] = url.orEmpty()
+        return url
+    }
+
+    private suspend fun fetchArtistMotionWithToken(token: String, artistName: String): String? {
+        val encodedQuery = URLEncoder.encode(artistName, "UTF-8")
+        val response = httpClient.get(
+            "$APPLE_MUSIC_API_BASE/search?term=$encodedQuery&types=artists&limit=5&l=en-US&platform=web&extend=editorialVideo",
+        ) {
+            header("Authorization", "Bearer $token")
+            header("Origin", "https://music.apple.com")
+            header("Referer", "https://music.apple.com/")
+            header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:95.0) Gecko/20100101 Firefox/95.0")
+            header("Accept", "application/json")
+            header("Accept-Language", "en-US,en;q=0.5")
+            header("x-apple-renewal", "true")
+        }
+
+        val root = appleJson.parseToJsonElement(response.bodyAsText()).jsonObject
+        val artists = root["results"]?.jsonObject
+            ?.get("artists")?.jsonObject
+            ?.get("data")?.jsonArray
+            ?: return null
+
+        val targetLower = artistName.trim().lowercase(Locale.ROOT)
+        val sortedArtists = artists.sortedByDescending { elem ->
+            val name = elem.jsonObject["attributes"]?.jsonObject?.get("name")?.jsonPrimitive?.content.orEmpty()
+            if (name.trim().lowercase(Locale.ROOT) == targetLower) 1 else 0
+        }
+
+        val preferredKeys = listOf(
+            "motionDetailTall",
+            "motionDetailSquare",
+            "motionArtistFullscreen16x9",
+            "motionArtistWide16x9",
+            "motionSquareVideo1x1",
+        )
+
+        for (artistElem in sortedArtists) {
+            val directEditorial = artistElem.jsonObject["attributes"]?.jsonObject
+                ?.get("editorialVideo")?.jsonObject
+            extractEditorialVideoUrl(directEditorial, preferredKeys)?.let { return it }
+
+            val artistId = artistElem.jsonObject["id"]?.jsonPrimitive?.content
+            if (!artistId.isNullOrBlank()) {
+                val detailResp = runCatching {
+                    httpClient.get(
+                        "$APPLE_MUSIC_API_BASE/artists/$artistId?l=en-US&platform=web&extend=editorialVideo",
+                    ) {
+                        header("Authorization", "Bearer $token")
+                        header("Origin", "https://music.apple.com")
+                        header("Referer", "https://music.apple.com/")
+                        header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:95.0) Gecko/20100101 Firefox/95.0")
+                        header("Accept", "application/json")
+                        header("Accept-Language", "en-US,en;q=0.5")
+                        header("x-apple-renewal", "true")
+                    }
+                }.getOrNull()
+
+                if (detailResp != null) {
+                    val detailRoot = runCatching {
+                        appleJson.parseToJsonElement(detailResp.bodyAsText()).jsonObject
+                    }.getOrNull()
+                    val detailEditorial = detailRoot?.get("data")?.jsonArray
+                        ?.firstOrNull()?.jsonObject
+                        ?.get("attributes")?.jsonObject
+                        ?.get("editorialVideo")?.jsonObject
+                    extractEditorialVideoUrl(detailEditorial, preferredKeys)?.let { return it }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun extractEditorialVideoUrl(
+        editorial: kotlinx.serialization.json.JsonObject?,
+        preferredKeys: List<String>,
+    ): String? {
+        if (editorial == null) return null
+        for (key in preferredKeys) {
+            val videoUrl = editorial[key]?.jsonObject?.get("video")?.jsonPrimitive?.content
+            if (!videoUrl.isNullOrBlank()) return videoUrl
+        }
+        for ((_, value) in editorial) {
+            val videoUrl = value.jsonObject["video"]?.jsonPrimitive?.content
+            if (!videoUrl.isNullOrBlank()) return videoUrl
+        }
+        return null
     }
 
     private suspend fun search(query: String): List<SearchResult> = runCatching {
