@@ -5,6 +5,10 @@
 
 package com.metrolist.music.ui.component
 
+import android.os.Build
+import android.view.WindowManager
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -58,12 +62,67 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
+import com.songfy.ui.LocalSongfyLiquidGlassEnabled
 import com.songfy.ui.isSongfyDarkTheme
+import com.songfy.ui.rememberIsLowTierDevice
+import com.songfy.ui.rememberReducedTransparency
 import com.songfy.ui.songfyGlassContainer
 import com.metrolist.music.LocalNavController
 import com.metrolist.music.R
 import kotlinx.coroutines.delay
+
+@Composable
+private fun ApplyDialogLiquidGlassBlur() {
+    val liquidGlassEnabled = LocalSongfyLiquidGlassEnabled.current
+    val allowBlur = liquidGlassEnabled &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        !rememberIsLowTierDevice() &&
+        !rememberReducedTransparency()
+    val dialogView = LocalView.current
+    androidx.compose.runtime.SideEffect {
+        val window = (dialogView.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching {
+                if (allowBlur) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                    window.attributes = window.attributes.apply { blurBehindRadius = 24 }
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                    window.attributes = window.attributes.apply { blurBehindRadius = 0 }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Modifier.songfyDialogSurface(
+    dark: Boolean,
+    shape: Shape,
+): Modifier {
+    val liquidGlassEnabled = LocalSongfyLiquidGlassEnabled.current
+    val bg = when {
+        !liquidGlassEnabled && dark -> Color(0xFF18181D)
+        !liquidGlassEnabled && !dark -> Color(0xFFF6F7FA)
+        dark -> Color(0xC2121318)
+        else -> Color(0xDCFAFBFD)
+    }
+    val borderColor = when {
+        !liquidGlassEnabled && dark -> Color.White.copy(alpha = 0.12f)
+        !liquidGlassEnabled && !dark -> Color.Black.copy(alpha = 0.08f)
+        dark -> Color.White.copy(alpha = 0.22f)
+        else -> Color.Black.copy(alpha = 0.10f)
+    }
+    return this
+        .clip(shape)
+        .background(bg)
+        .border(if (liquidGlassEnabled) 0.85.dp else 0.75.dp, borderColor, shape)
+}
 
 @Composable
 fun DefaultDialog(
@@ -82,12 +141,13 @@ fun DefaultDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        ApplyDialogLiquidGlassBlur()
         CompositionLocalProvider(com.songfy.ui.LocalSongfyBackdrop provides null) {
             Box(
                 modifier = Modifier
                     .padding(24.dp)
                     .widthIn(min = 280.dp, max = 520.dp)
-                    .songfyGlassContainer(dark = isDark, shape = dialogShape),
+                    .songfyDialogSurface(dark = isDark, shape = dialogShape),
             ) {
                 CompositionLocalProvider(LocalContentColor provides contentColor) {
                 Column(
@@ -243,18 +303,31 @@ fun LiquidGlassDropdownMenu(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val isDark = isSongfyDarkTheme()
+    val liquidGlassEnabled = com.songfy.ui.LocalSongfyLiquidGlassEnabled.current
+    val containerColor = when {
+        !liquidGlassEnabled && isDark -> Color(0xFF1C1C22)
+        !liquidGlassEnabled && !isDark -> Color(0xFFF6F7FA)
+        isDark -> Color(0xBD15171E)
+        else -> Color(0xD8FAFBFD)
+    }
+    val borderColor = when {
+        !liquidGlassEnabled && isDark -> Color.White.copy(alpha = 0.10f)
+        !liquidGlassEnabled && !isDark -> Color.Black.copy(alpha = 0.08f)
+        isDark -> Color.White.copy(alpha = 0.20f)
+        else -> Color.Black.copy(alpha = 0.10f)
+    }
     androidx.compose.material3.DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
         modifier = modifier,
         properties = properties,
-        shape = RoundedCornerShape(18.dp),
-        containerColor = if (isDark) Color(0xCC16181F) else Color(0xDCF6F7FA),
+        shape = RoundedCornerShape(24.dp),
+        containerColor = containerColor,
         tonalElevation = 0.dp,
-        shadowElevation = 16.dp,
+        shadowElevation = if (liquidGlassEnabled) 18.dp else 10.dp,
         border = androidx.compose.foundation.BorderStroke(
-            0.75.dp,
-            if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f),
+            width = if (liquidGlassEnabled) 0.9.dp else 0.75.dp,
+            color = borderColor,
         ),
         content = content,
     )
@@ -273,12 +346,13 @@ fun ListDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        ApplyDialogLiquidGlassBlur()
         CompositionLocalProvider(com.songfy.ui.LocalSongfyBackdrop provides null) {
             Box(
                 modifier = Modifier
                     .padding(24.dp)
                     .widthIn(min = 280.dp, max = 520.dp)
-                    .songfyGlassContainer(dark = isDark, shape = dialogShape),
+                    .songfyDialogSurface(dark = isDark, shape = dialogShape),
             ) {
                 CompositionLocalProvider(LocalContentColor provides contentColor) {
                     Column(

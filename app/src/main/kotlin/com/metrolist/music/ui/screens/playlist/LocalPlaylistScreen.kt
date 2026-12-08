@@ -15,8 +15,10 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.CompositionLocalProvider
 import com.metrolist.music.ui.component.PlaylistActionRow
+import com.metrolist.music.ui.component.GlassPopupMenuAction
 import com.metrolist.music.ui.component.PlaylistDynamicBackground
 import com.metrolist.music.ui.component.PlaylistFloatingTopBar
+import com.metrolist.music.ui.component.PlaylistGlassPopupMenu
 import com.metrolist.music.ui.component.formatPlaylistUpdatedText
 import com.metrolist.music.ui.component.rememberPlaylistCoverColors
 import com.songfy.ui.LocalSongfyBackdrop
@@ -418,6 +420,9 @@ fun LocalPlaylistScreen(
     var showDeletePlaylistDialog by remember {
         mutableStateOf(false)
     }
+    var showPlaylistPopup by remember {
+        mutableStateOf(false)
+    }
     if (showDeletePlaylistDialog) {
         DefaultDialog(
             onDismiss = { showDeletePlaylistDialog = false },
@@ -740,8 +745,10 @@ fun LocalPlaylistScreen(
                                         },
                                     ) {
                                         Icon(
-                                            painter = painterResource(R.drawable.more_vert),
+                                            imageVector = com.songfy.ui.icons.SongfyIcons.Ellipsis,
                                             contentDescription = null,
+                                            tint = Color.White.copy(alpha = 0.7f),
+                                            modifier = Modifier.size(18.dp),
                                         )
                                     }
 
@@ -1004,27 +1011,44 @@ fun LocalPlaylistScreen(
                     }
                 },
                 onMoreClick = {
-                    playlist?.let { pl ->
-                        menuState.show {
-                            LocalPlaylistMenu(
-                                playlist = pl,
-                                songs = songs,
-                                context = context,
-                                downloadState = playlistDownloadState,
-                                onEdit = { showEditDialog = true },
-                                onSync = {
-                                    coroutineScope.launch(Dispatchers.IO) {
-                                        syncUtils.syncPlaylistSuspend(
-                                            pl.playlist.browseId!!,
-                                            pl.id,
-                                        )
-                                        withContext(Dispatchers.Main) {
-                                            snackbarHostState.showSnackbar(context.getString(R.string.playlist_synced))
-                                        }
-                                    }
+                    showPlaylistPopup = !showPlaylistPopup
+                },
+            )
+
+            val currentPlaylist = playlist
+            val popupActions = remember(currentPlaylist, songs, playlistDownloadState) {
+                buildList {
+                    if (songs.isNotEmpty()) {
+                        add(
+                            GlassPopupMenuAction(
+                                iconRes = R.drawable.playlist_play,
+                                label = context.getString(R.string.play_next),
+                                onClick = {
+                                    playerConnection.playNext(songs.map { it.song.toMediaItem() })
                                 },
-                                onDelete = { showDeletePlaylistDialog = true },
-                                onDownload = {
+                            ),
+                        )
+                        add(
+                            GlassPopupMenuAction(
+                                iconRes = R.drawable.queue_music,
+                                label = context.getString(R.string.add_to_queue),
+                                onClick = {
+                                    playerConnection.addToQueue(songs.map { it.song.toMediaItem() })
+                                },
+                            ),
+                        )
+                        add(
+                            GlassPopupMenuAction(
+                                iconRes = when (playlistDownloadState) {
+                                    Download.STATE_COMPLETED -> R.drawable.offline
+                                    else -> R.drawable.download
+                                },
+                                label = when (playlistDownloadState) {
+                                    Download.STATE_COMPLETED -> context.getString(R.string.remove_download)
+                                    Download.STATE_DOWNLOADING -> context.getString(R.string.downloading)
+                                    else -> context.getString(R.string.action_download)
+                                },
+                                onClick = {
                                     when (playlistDownloadState) {
                                         Download.STATE_COMPLETED -> showRemoveDownloadDialog = true
                                         Download.STATE_DOWNLOADING -> {
@@ -1044,16 +1068,52 @@ fun LocalPlaylistScreen(
                                         }
                                     }
                                 },
-                                onQueue = {
-                                    playerConnection.addToQueue(
-                                        items = songs.map { it.song.toMediaItem() },
-                                    )
-                                },
-                                onDismiss = { menuState.dismiss() },
+                            ),
+                        )
+                    }
+                    if (currentPlaylist != null) {
+                        add(
+                            GlassPopupMenuAction(
+                                iconRes = R.drawable.edit,
+                                label = context.getString(R.string.edit),
+                                onClick = { showEditDialog = true },
+                            ),
+                        )
+                        if (currentPlaylist.playlist.browseId != null) {
+                            add(
+                                GlassPopupMenuAction(
+                                    iconRes = R.drawable.sync,
+                                    label = context.getString(R.string.sync_playlist),
+                                    onClick = {
+                                        coroutineScope.launch(Dispatchers.IO) {
+                                            syncUtils.syncPlaylistSuspend(
+                                                currentPlaylist.playlist.browseId,
+                                                currentPlaylist.id,
+                                            )
+                                            withContext(Dispatchers.Main) {
+                                                snackbarHostState.showSnackbar(context.getString(R.string.playlist_synced))
+                                            }
+                                        }
+                                    },
+                                ),
                             )
                         }
+                        add(
+                            GlassPopupMenuAction(
+                                iconRes = R.drawable.delete,
+                                label = context.getString(R.string.delete),
+                                isDestructive = true,
+                                onClick = { showDeletePlaylistDialog = true },
+                            ),
+                        )
                     }
-                },
+                }
+            }
+
+            PlaylistGlassPopupMenu(
+                expanded = showPlaylistPopup,
+                onDismissRequest = { showPlaylistPopup = false },
+                actions = popupActions,
             )
         }
 

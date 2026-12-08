@@ -452,8 +452,10 @@ fun LibrarySongsScreen(
                             },
                         ) {
                             Icon(
-                                painter = painterResource(R.drawable.more_vert),
+                                imageVector = com.songfy.ui.icons.SongfyIcons.Ellipsis,
                                 contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     },

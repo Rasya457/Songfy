@@ -519,7 +519,7 @@ fun LibraryMixScreen(
                                             },
                                         ) {
                                             Icon(
-                                                painter = painterResource(R.drawable.more_vert),
+                                                imageVector = com.songfy.ui.icons.SongfyIcons.Ellipsis,
                                                 contentDescription = null,
                                             )
                                         }
@@ -569,7 +569,7 @@ fun LibraryMixScreen(
                                             },
                                         ) {
                                             Icon(
-                                                painter = painterResource(R.drawable.more_vert),
+                                                imageVector = com.songfy.ui.icons.SongfyIcons.Ellipsis,
                                                 contentDescription = null,
                                             )
                                         }
@@ -622,7 +622,7 @@ fun LibraryMixScreen(
                                             },
                                         ) {
                                             Icon(
-                                                painter = painterResource(R.drawable.more_vert),
+                                                imageVector = com.songfy.ui.icons.SongfyIcons.Ellipsis,
                                                 contentDescription = null,
                                             )
                                         }
@@ -665,7 +665,7 @@ fun LibraryMixScreen(
                                             },
                                         ) {
                                             Icon(
-                                                painter = painterResource(R.drawable.more_vert),
+                                                imageVector = com.songfy.ui.icons.SongfyIcons.Ellipsis,
                                                 contentDescription = null,
                                             )
                                         }

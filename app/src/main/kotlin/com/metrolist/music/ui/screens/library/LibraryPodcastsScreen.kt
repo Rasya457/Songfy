@@ -420,7 +420,7 @@ fun LibraryPodcastsScreen(
                                     },
                                 ) {
                                 Icon(
-                                    painter = painterResource(R.drawable.more_vert),
+                                    imageVector = com.songfy.ui.icons.SongfyIcons.Ellipsis,
                                     contentDescription = stringResource(R.string.more_options),
                                 )
                                 }
@@ -627,7 +627,7 @@ private fun PodcastEpisodePlaylistItem(
 
         IconButton(onClick = onMenuClick) {
             Icon(
-                painter = painterResource(R.drawable.more_vert),
+                imageVector = com.songfy.ui.icons.SongfyIcons.Ellipsis,
                 contentDescription = stringResource(R.string.more_options),
             )
         }

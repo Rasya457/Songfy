@@ -1,6 +1,7 @@
 package com.metrolist.music.ui.component
 
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -8,6 +9,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,6 +20,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -58,6 +62,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
@@ -81,6 +86,12 @@ import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.toBitmap
 import com.metrolist.music.R
+import com.songfy.ui.LocalSongfyBackdrop
+import com.songfy.ui.LocalSongfyLiquidGlassEnabled
+import com.songfy.ui.backdrop.drawBackdrop
+import com.songfy.ui.backdrop.effects.blur
+import com.songfy.ui.rememberIsLowTierDevice
+import com.songfy.ui.rememberReducedTransparency
 import com.songfy.ui.songfyLiquidGlass
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -573,5 +584,156 @@ fun formatPlaylistUpdatedText(lastUpdateTime: LocalDateTime?): String? {
         hours < 24 -> "Updated ${hours}hr ago"
         days < 30 -> "Updated ${days}d ago"
         else -> "Updated ${days / 30}mo ago"
+    }
+}
+
+@Immutable
+data class GlassPopupMenuAction(
+    val iconRes: Int,
+    val label: String,
+    val isDestructive: Boolean = false,
+    val onClick: () -> Unit,
+)
+
+/**
+ * In-window floating Liquid Glass popup menu anchored below the top-right action pill.
+ * Reuses the screen's existing [com.songfy.ui.LocalSongfyBackdrop] for zero extra backdrop cost,
+ * and falls back cleanly to an opaque elevated card when Liquid Glass is disabled.
+ */
+@Composable
+fun PlaylistGlassPopupMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    actions: List<GlassPopupMenuAction>,
+    modifier: Modifier = Modifier,
+    dark: Boolean = true,
+) {
+    if (expanded) {
+        BackHandler(onBack = onDismissRequest)
+    }
+
+    val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val popupShape = remember { RoundedCornerShape(24.dp) }
+    val dismissInteraction = remember { MutableInteractionSource() }
+    val liquidGlassEnabled = LocalSongfyLiquidGlassEnabled.current
+    val backdrop = LocalSongfyBackdrop.current
+    val canBlur = liquidGlassEnabled &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        backdrop != null &&
+        !rememberIsLowTierDevice() &&
+        !rememberReducedTransparency()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val blurPx = with(density) { 22.dp.toPx() } * 0.25f
+    val primaryItemColor = if (dark) Color.White else Color(0xFF111318)
+    val blurOverlay = if (dark) Color.Black.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.45f)
+    val borderColor = if (dark) {
+        Color.White.copy(alpha = if (canBlur) 0.24f else if (liquidGlassEnabled) 0.18f else 0.12f)
+    } else {
+        Color.Black.copy(alpha = if (canBlur) 0.12f else 0.09f)
+    }
+    val fallbackBg = when {
+        !liquidGlassEnabled && dark -> Color(0xFF18181D)
+        !liquidGlassEnabled && !dark -> Color(0xFFF6F7FA)
+        dark -> Color(0xCC121216)
+        else -> Color(0xD8FAFBFD)
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .zIndex(20f),
+    ) {
+        if (expanded) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = dismissInteraction,
+                        indication = null,
+                        onClick = onDismissRequest,
+                    ),
+            )
+        }
+
+        AnimatedVisibility(
+            visible = expanded,
+            enter = scaleIn(
+                animationSpec = spring(dampingRatio = 0.82f, stiffness = 520f),
+                initialScale = 0.86f,
+                transformOrigin = TransformOrigin(1f, 0f),
+            ) + fadeIn(tween(140)),
+            exit = scaleOut(
+                animationSpec = tween(110),
+                targetScale = 0.90f,
+                transformOrigin = TransformOrigin(1f, 0f),
+            ) + fadeOut(tween(110)),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = topInset + 58.dp, end = 16.dp),
+        ) {
+            val popupSurfaceModifier =
+                if (canBlur) {
+                    Modifier
+                        .drawBackdrop(
+                            backdrop = backdrop,
+                            shape = { popupShape },
+                            backdropScale = 0.25f,
+                            effects = { blur(blurPx) },
+                            onDrawSurface = { drawRect(blurOverlay, size = size) },
+                        )
+                        .border(0.85.dp, borderColor, popupShape)
+                } else {
+                    Modifier
+                        .clip(popupShape)
+                        .background(fallbackBg)
+                        .border(0.75.dp, borderColor, popupShape)
+                }
+
+            Column(
+                modifier = Modifier
+                    .widthIn(min = 216.dp, max = 256.dp)
+                    .then(popupSurfaceModifier)
+                    .padding(vertical = 8.dp),
+            ) {
+                actions.forEach { action ->
+                    val itemInteraction = remember { MutableInteractionSource() }
+                    val contentColor = if (action.isDestructive) {
+                        Color(0xFFFF6B6B)
+                    } else {
+                        primaryItemColor
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .applePressScale(itemInteraction, pressedScale = 0.96f)
+                            .clickable(
+                                interactionSource = itemInteraction,
+                                indication = null,
+                            ) {
+                                onDismissRequest()
+                                action.onClick()
+                            }
+                            .padding(horizontal = 18.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            painter = painterResource(action.iconRes),
+                            contentDescription = null,
+                            tint = contentColor,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Text(
+                            text = action.label,
+                            color = contentColor,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
     }
 }

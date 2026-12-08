@@ -113,8 +113,10 @@ import com.metrolist.music.ui.component.IconButton
 import com.metrolist.music.ui.component.LocalMenuState
 import com.metrolist.music.ui.component.OverlayEditButton
 import com.metrolist.music.ui.component.PlaylistActionRow
+import com.metrolist.music.ui.component.GlassPopupMenuAction
 import com.metrolist.music.ui.component.PlaylistDynamicBackground
 import com.metrolist.music.ui.component.PlaylistFloatingTopBar
+import com.metrolist.music.ui.component.PlaylistGlassPopupMenu
 import com.metrolist.music.ui.component.SongListItem
 import com.metrolist.music.ui.component.SortHeader
 import com.metrolist.music.ui.component.rememberPlaylistCoverColors
@@ -378,6 +380,9 @@ fun AutoPlaylistScreen(
     var showRemoveDownloadDialog by remember {
         mutableStateOf(false)
     }
+    var showAutoPlaylistPopup by remember {
+        mutableStateOf(false)
+    }
 
     if (showRemoveDownloadDialog) {
         DefaultDialog(
@@ -618,8 +623,10 @@ fun AutoPlaylistScreen(
                                         },
                                     ) {
                                         Icon(
-                                            painter = painterResource(R.drawable.more_vert),
+                                            imageVector = com.songfy.ui.icons.SongfyIcons.Ellipsis,
                                             contentDescription = null,
+                                            tint = Color.White.copy(alpha = 0.7f),
+                                            modifier = Modifier.size(18.dp),
                                         )
                                     }
                                 }
@@ -787,22 +794,50 @@ fun AutoPlaylistScreen(
                 onSearchClick = { isSearching = true },
                 onShareClick = null,
                 onMoreClick = {
-                    val currentSongs = songs ?: emptyList()
+                    if (!songs.isNullOrEmpty()) {
+                        showAutoPlaylistPopup = !showAutoPlaylistPopup
+                    }
+                },
+            )
+
+            val currentSongs = songs ?: emptyList()
+            val autoPopupActions = remember(currentSongs, downloadState) {
+                buildList {
                     if (currentSongs.isNotEmpty()) {
-                        menuState.show {
-                            AutoPlaylistMenu(
-                                downloadState = downloadState,
-                                onQueue = {
-                                    playerConnection.addToQueue(
-                                        currentSongs.map { it.toMediaItem() },
-                                    )
+                        add(
+                            GlassPopupMenuAction(
+                                iconRes = R.drawable.playlist_play,
+                                label = context.getString(R.string.play_next),
+                                onClick = {
+                                    playerConnection.playNext(currentSongs.map { it.toMediaItem() })
                                 },
-                                onDownload = {
+                            ),
+                        )
+                        add(
+                            GlassPopupMenuAction(
+                                iconRes = R.drawable.queue_music,
+                                label = context.getString(R.string.add_to_queue),
+                                onClick = {
+                                    playerConnection.addToQueue(currentSongs.map { it.toMediaItem() })
+                                },
+                            ),
+                        )
+                        add(
+                            GlassPopupMenuAction(
+                                iconRes = when (downloadState) {
+                                    Download.STATE_COMPLETED -> R.drawable.offline
+                                    else -> R.drawable.download
+                                },
+                                label = when (downloadState) {
+                                    Download.STATE_COMPLETED -> context.getString(R.string.remove_download)
+                                    Download.STATE_DOWNLOADING -> context.getString(R.string.downloading)
+                                    else -> context.getString(R.string.action_download)
+                                },
+                                onClick = {
                                     when (downloadState) {
                                         Download.STATE_COMPLETED -> {
                                             showRemoveDownloadDialog = true
                                         }
-
                                         Download.STATE_DOWNLOADING -> {
                                             currentSongs.forEach { song ->
                                                 DownloadService.sendRemoveDownload(
@@ -813,19 +848,21 @@ fun AutoPlaylistScreen(
                                                 )
                                             }
                                         }
-
                                         else -> {
                                             currentSongs.forEach { downloadUtil.download(it) }
                                         }
                                     }
                                 },
-                                onDismiss = { menuState.dismiss() },
-                                songs = currentSongs,
-                                playlistName = playlist,
-                            )
-                        }
+                            ),
+                        )
                     }
-                },
+                }
+            }
+
+            PlaylistGlassPopupMenu(
+                expanded = showAutoPlaylistPopup,
+                onDismissRequest = { showAutoPlaylistPopup = false },
+                actions = autoPopupActions,
             )
         }
     }

@@ -12,8 +12,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableIntStateOf
 import com.metrolist.music.LocalDownloadUtil
 import com.metrolist.music.ui.component.PlaylistActionRow
+import com.metrolist.music.ui.component.GlassPopupMenuAction
 import com.metrolist.music.ui.component.PlaylistDynamicBackground
 import com.metrolist.music.ui.component.PlaylistFloatingTopBar
+import com.metrolist.music.ui.component.PlaylistGlassPopupMenu
 import com.metrolist.music.ui.component.rememberPlaylistCoverColors
 import com.songfy.ui.LocalSongfyBackdrop
 import com.songfy.ui.backdrop.backdrops.layerBackdrop
@@ -107,6 +109,7 @@ import com.metrolist.music.constants.HideExplicitKey
 import com.metrolist.music.db.entities.Playlist
 import com.metrolist.music.db.entities.PlaylistEntity
 import com.metrolist.music.db.entities.PlaylistSongMap
+import com.metrolist.music.extensions.toMediaItem
 import com.metrolist.music.models.toMediaMetadata
 import com.metrolist.music.playback.queues.YouTubePlaylistQueue
 import com.metrolist.music.ui.component.ExpandableText
@@ -159,6 +162,7 @@ fun OnlinePlaylistScreen(
     var query by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     var sortType by rememberSaveable { mutableStateOf(com.metrolist.music.constants.PlaylistSongSortType.CUSTOM) }
     var sortDescending by rememberSaveable { mutableStateOf(false) }
+    var showOnlinePopup by remember { mutableStateOf(false) }
 
     val filteredSongs =
         remember(songs, query, sortType, sortDescending) {
@@ -417,7 +421,12 @@ fun OnlinePlaylistScreen(
                                                 YouTubeSongMenu(songItem, menuState::dismiss)
                                             }
                                         }) {
-                                            Icon(painterResource(R.drawable.more_vert), null)
+                                            Icon(
+                                                imageVector = com.songfy.ui.icons.SongfyIcons.Ellipsis,
+                                                contentDescription = null,
+                                                tint = Color.White.copy(alpha = 0.7f),
+                                                modifier = Modifier.size(18.dp),
+                                            )
                                         }
                                     }
                                 },
@@ -502,17 +511,73 @@ fun OnlinePlaylistScreen(
                     }
                 },
                 onMoreClick = {
-                    playlist?.let { pl ->
-                        menuState.show {
-                            YouTubePlaylistMenu(
-                                playlist = pl,
-                                songs = songs,
-                                coroutineScope = coroutineScope,
-                                onDismiss = menuState::dismiss,
-                            )
-                        }
+                    if (playlist != null) {
+                        showOnlinePopup = !showOnlinePopup
                     }
                 },
+            )
+
+            val currentPl = playlist
+            val onlinePopupActions = remember(currentPl, songs) {
+                buildList {
+                    if (songs.isNotEmpty()) {
+                        add(
+                            GlassPopupMenuAction(
+                                iconRes = R.drawable.playlist_play,
+                                label = context.getString(R.string.play_next),
+                                onClick = {
+                                    playerConnection.playNext(songs.map { it.toMediaItem() })
+                                },
+                            ),
+                        )
+                        add(
+                            GlassPopupMenuAction(
+                                iconRes = R.drawable.queue_music,
+                                label = context.getString(R.string.add_to_queue),
+                                onClick = {
+                                    playerConnection.addToQueue(songs.map { it.toMediaItem() })
+                                },
+                            ),
+                        )
+                    }
+                    if (currentPl != null) {
+                        add(
+                            GlassPopupMenuAction(
+                                iconRes = R.drawable.share,
+                                label = context.getString(R.string.share),
+                                onClick = {
+                                    val intent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, currentPl.shareLink)
+                                    }
+                                    context.startActivity(Intent.createChooser(intent, null))
+                                },
+                            ),
+                        )
+                        add(
+                            GlassPopupMenuAction(
+                                iconRes = R.drawable.more_horiz,
+                                label = context.getString(R.string.more_options),
+                                onClick = {
+                                    menuState.show {
+                                        YouTubePlaylistMenu(
+                                            playlist = currentPl,
+                                            songs = songs,
+                                            coroutineScope = coroutineScope,
+                                            onDismiss = menuState::dismiss,
+                                        )
+                                    }
+                                },
+                            ),
+                        )
+                    }
+                }
+            }
+
+            PlaylistGlassPopupMenu(
+                expanded = showOnlinePopup,
+                onDismissRequest = { showOnlinePopup = false },
+                actions = onlinePopupActions,
             )
         }
 

@@ -5,6 +5,8 @@
 
 package com.metrolist.music.ui.component
 
+import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -59,13 +62,20 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.zIndex
 import com.songfy.ui.LocalSongfyBackdrop
+import com.songfy.ui.LocalSongfyLiquidGlassEnabled
+import com.songfy.ui.backdrop.drawBackdrop
+import com.songfy.ui.backdrop.effects.blur
 import com.songfy.ui.isSongfyDarkTheme
+import com.songfy.ui.rememberIsLowTierDevice
+import com.songfy.ui.rememberReducedTransparency
 import kotlinx.coroutines.launch
 
 val LocalMenuState = compositionLocalOf { MenuState() }
@@ -150,45 +160,59 @@ fun AnimatedBottomSheet(
     if (!renderDialog) return
 
     val isDark = isSongfyDarkTheme()
-    val glassShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-    val glassContainerColor = if (isDark) Color(0xF016161B) else Color(0xF5F6F7FA)
+    val liquidGlassEnabled = LocalSongfyLiquidGlassEnabled.current
+    val backdrop = LocalSongfyBackdrop.current
+    val canBackdropBlur = liquidGlassEnabled &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        backdrop != null &&
+        !rememberIsLowTierDevice() &&
+        !rememberReducedTransparency()
+    val density = LocalDensity.current
+    val blurPx = with(density) { 22.dp.toPx() } * 0.25f
+
+    val glassShape = RoundedCornerShape(28.dp)
+    val glassContainerColor = when {
+        !liquidGlassEnabled && isDark -> Color(0xFF18181D)
+        !liquidGlassEnabled && !isDark -> Color(0xFFF6F7FA)
+        isDark -> Color(0xCC121216)
+        else -> Color(0xD8FAFBFD)
+    }
+    val blurOverlayTint = if (isDark) Color.Black.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.45f)
     val glassContentColor = if (isDark) Color.White else Color(0xFF111318)
-    val glassBorderBrush = remember(isDark) {
+    val glassBorderBrush = remember(isDark, liquidGlassEnabled) {
         Brush.verticalGradient(
-            colors = if (isDark) {
-                listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.06f))
-            } else {
-                listOf(Color.White.copy(alpha = 0.75f), Color.Black.copy(alpha = 0.07f))
+            colors = when {
+                !liquidGlassEnabled && isDark -> listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.06f))
+                !liquidGlassEnabled && !isDark -> listOf(Color.Black.copy(alpha = 0.10f), Color.Black.copy(alpha = 0.05f))
+                isDark -> listOf(Color.White.copy(alpha = 0.26f), Color.White.copy(alpha = 0.10f))
+                else -> listOf(Color.White.copy(alpha = 0.85f), Color.Black.copy(alpha = 0.10f))
             },
         )
     }
-    val maxSheetHeight = (LocalConfiguration.current.screenHeightDp * 0.85f).dp
+    val screenConfig = LocalConfiguration.current
+    val maxSheetHeight = (screenConfig.screenHeightDp * 0.78f).dp
+    val popupWidth = (screenConfig.screenWidthDp * 0.68f).dp.coerceIn(248.dp, 296.dp)
 
-    Dialog(
-        onDismissRequest = { if (isVisible) onDismissRequest() },
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
-            dismissOnBackPress = true,
-            dismissOnClickOutside = true,
-        ),
-    ) {
+    val sheetOverlay: @Composable () -> Unit = {
         CompositionLocalProvider(
             LocalSongfyBackdrop provides null,
             LocalContentColor provides glassContentColor,
         ) {
             Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.BottomCenter,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(50f),
+                contentAlignment = Alignment.BottomEnd,
             ) {
-                // Interactive scrim coupled to enter/exit spring & live drag offset
+                // Subtle dim scrim so blurred songs/controls remain visible on the left
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
                             val height = sheetHeightPx.coerceAtLeast(400f)
                             val dragFraction = (dragOffsetAnim.value / height).coerceIn(0f, 1f)
-                            alpha = 0.55f * progressAnim.value * (1f - dragFraction)
+                            val maxScrim = if (canBackdropBlur) 0.22f else 0.42f
+                            alpha = maxScrim * progressAnim.value * (1f - dragFraction)
                         }
                         .background(Color.Black)
                         .clickable(
@@ -198,9 +222,30 @@ fun AnimatedBottomSheet(
                         ),
                 )
 
+                val surfaceModifier =
+                    if (canBackdropBlur) {
+                        Modifier
+                            .drawBackdrop(
+                                backdrop = backdrop,
+                                shape = { glassShape },
+                                backdropScale = 0.25f,
+                                effects = { blur(blurPx) },
+                                onDrawSurface = { drawRect(color = blurOverlayTint, size = size) },
+                            )
+                            .border(width = 0.85.dp, brush = glassBorderBrush, shape = glassShape)
+                    } else {
+                        Modifier
+                            .clip(glassShape)
+                            .background(glassContainerColor)
+                            .border(width = 0.75.dp, brush = glassBorderBrush, shape = glassShape)
+                    }
+
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .imePadding()
+                        .navigationBarsPadding()
+                        .padding(end = 14.dp, bottom = 14.dp)
+                        .widthIn(min = 248.dp, max = popupWidth)
                         .heightIn(max = maxSheetHeight)
                         .onSizeChanged { size ->
                             if (size.height > 0) sheetHeightPx = size.height.toFloat()
@@ -208,17 +253,15 @@ fun AnimatedBottomSheet(
                         .graphicsLayer {
                             val p = progressAnim.value
                             val height = sheetHeightPx.coerceAtLeast(400f)
-                            val slideY = (1f - p) * height
+                            val slideY = (1f - p) * (height * 0.16f)
                             translationY = if (reducedMotion) 0f else slideY + dragOffsetAnim.value
                             alpha = if (reducedMotion) p else (p * 1.45f).coerceIn(0f, 1f)
-                            val s = if (reducedMotion) 1f else 0.965f + 0.035f * p
+                            val s = if (reducedMotion) 1f else 0.88f + 0.12f * p
                             scaleX = s
                             scaleY = s
-                            transformOrigin = TransformOrigin(0.5f, 1f)
+                            transformOrigin = TransformOrigin(0.92f, 0.90f)
                         }
-                        .clip(glassShape)
-                        .background(glassContainerColor)
-                        .border(width = 0.75.dp, brush = glassBorderBrush, shape = glassShape)
+                        .then(surfaceModifier)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -238,7 +281,6 @@ fun AnimatedBottomSheet(
                                     velocityTracker.addPosition(change.uptimeMillis, Offset(0f, rawDragY))
                                     val dim = sheetHeightPx.coerceAtLeast(360f)
                                     val nextY = if (rawDragY < 0f) {
-                                        // Apple rubber-band resistance past top boundary
                                         val overshoot = -rawDragY
                                         -(overshoot * dim * 0.55f) / (dim + 0.55f * overshoot)
                                     } else {
@@ -250,7 +292,6 @@ fun AnimatedBottomSheet(
                                     val velocityY = velocityTracker.calculateVelocity().y
                                     velocityTracker.resetTracking()
                                     val height = sheetHeightPx.coerceAtLeast(400f)
-                                    // Apple momentum projection (d = 0.99 -> 0.099s)
                                     val projectedY = dragOffsetAnim.value + velocityY * 0.099f
                                     val dismissThreshold = (height * 0.30f).coerceIn(140f, 320f)
                                     if (projectedY > dismissThreshold || velocityY > 900f) {
@@ -283,20 +324,28 @@ fun AnimatedBottomSheet(
                                 },
                             )
                         }
-                        .imePadding()
-                        .navigationBarsPadding(),
+                        .padding(vertical = 8.dp),
                 ) {
-                    if (dragHandle != null) {
-                        Box(
-                            modifier = Modifier.fillMaxWidth(),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            dragHandle()
-                        }
-                    }
                     content()
                 }
             }
+        }
+    }
+
+    if (canBackdropBlur) {
+        BackHandler(enabled = isVisible) { onDismissRequest() }
+        sheetOverlay()
+    } else {
+        Dialog(
+            onDismissRequest = { if (isVisible) onDismissRequest() },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false,
+                dismissOnBackPress = true,
+                dismissOnClickOutside = true,
+            ),
+        ) {
+            sheetOverlay()
         }
     }
 }
@@ -334,7 +383,7 @@ fun BottomSheetMenu(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp),
+                .padding(horizontal = 12.dp),
         ) {
             state.content(this)
         }

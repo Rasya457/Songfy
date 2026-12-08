@@ -338,7 +338,7 @@ fun TopPlaylistScreen(
                                         },
                                     ) {
                                         Icon(
-                                            painter = painterResource(R.drawable.more_vert),
+                                            imageVector = com.songfy.ui.icons.SongfyIcons.Ellipsis,
                                             contentDescription = null,
                                         )
                                     }
@@ -502,7 +502,7 @@ fun TopPlaylistScreen(
                         },
                     ) {
                         Icon(
-                            painter = painterResource(R.drawable.more_vert),
+                            imageVector = com.songfy.ui.icons.SongfyIcons.Ellipsis,
                             contentDescription = null
                         )
                     }
@@ -701,7 +701,7 @@ private fun TopPlaylistHeader(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        painter = painterResource(R.drawable.more_vert),
+                        imageVector = com.songfy.ui.icons.SongfyIcons.Ellipsis,
                         contentDescription = null,
                         modifier = Modifier.size(24.dp)
                     )

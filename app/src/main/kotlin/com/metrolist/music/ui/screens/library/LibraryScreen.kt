@@ -83,6 +83,12 @@ import com.metrolist.music.constants.LibraryViewType
 import com.metrolist.music.constants.PlaylistViewTypeKey
 import com.metrolist.music.db.entities.Playlist
 import com.metrolist.music.ui.component.CreatePlaylistDialog
+import com.metrolist.music.ui.component.GlassPopupMenuAction
+import com.metrolist.music.ui.component.LiquidGlassDropdownMenu
+import com.metrolist.music.ui.component.PlaylistGlassPopupMenu
+import com.songfy.ui.LocalSongfyBackdrop
+import com.songfy.ui.backdrop.backdrops.layerBackdrop
+import com.songfy.ui.backdrop.backdrops.rememberLayerBackdrop
 import com.metrolist.music.ui.component.applePressScale
 import com.metrolist.music.ui.screens.account.AccountViewModel
 import com.metrolist.music.utils.rememberEnumPreference
@@ -287,6 +293,8 @@ fun LibraryScreen(
         )
     }
 
+    val libraryBackdrop = rememberLayerBackdrop()
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -298,7 +306,9 @@ fun LibraryScreen(
                 fadeIn(tween(180)) togetherWith fadeOut(tween(140))
             },
             label = "librarySectionTransition",
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .layerBackdrop(libraryBackdrop),
         ) { section ->
             if (section == null) {
                 LazyColumn(
@@ -342,63 +352,15 @@ fun LibraryScreen(
                                                 interactionSource = moreInteraction,
                                                 indication = null,
                                             ) {
-                                                showOverflowMenu = true
+                                                showOverflowMenu = !showOverflowMenu
                                             },
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Icon(
-                                            painter = painterResource(R.drawable.more_horiz),
+                                            imageVector = com.songfy.ui.icons.SongfyIcons.Ellipsis,
                                             contentDescription = "Library options",
                                             tint = primaryText,
-                                            modifier = Modifier.size(21.dp),
-                                        )
-                                    }
-
-                                    DropdownMenu(
-                                        expanded = showOverflowMenu,
-                                        onDismissRequest = { showOverflowMenu = false },
-                                    ) {
-                                        DropdownMenuItem(
-                                            text = { Text("New Playlist") },
-                                            leadingIcon = {
-                                                Icon(
-                                                    painter = painterResource(R.drawable.playlist_add),
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(20.dp),
-                                                )
-                                            },
-                                            onClick = {
-                                                showOverflowMenu = false
-                                                showCreatePlaylistDialog = true
-                                            },
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Monthly Replay") },
-                                            leadingIcon = {
-                                                Icon(
-                                                    painter = painterResource(R.drawable.trending_up),
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(20.dp),
-                                                )
-                                            },
-                                            onClick = {
-                                                showOverflowMenu = false
-                                                navController.navigate("monthly_recap")
-                                            },
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("Songfy Blend") },
-                                            leadingIcon = {
-                                                Icon(
-                                                    painter = painterResource(R.drawable.group),
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(20.dp),
-                                                )
-                                            },
-                                            onClick = {
-                                                showOverflowMenu = false
-                                                navController.navigate("blend")
-                                            },
+                                            modifier = Modifier.size(19.dp),
                                         )
                                     }
                                 }
@@ -701,6 +663,36 @@ fun LibraryScreen(
                 }
             }
         }
+
+        val libraryPopupActions = remember {
+            listOf(
+                GlassPopupMenuAction(
+                    iconRes = R.drawable.playlist_add,
+                    label = "New Playlist",
+                    onClick = { showCreatePlaylistDialog = true },
+                ),
+                GlassPopupMenuAction(
+                    iconRes = R.drawable.trending_up,
+                    label = "Monthly Replay",
+                    onClick = { navController.navigate("monthly_recap") },
+                ),
+                GlassPopupMenuAction(
+                    iconRes = R.drawable.group,
+                    label = "Songfy Blend",
+                    onClick = { navController.navigate("blend") },
+                ),
+            )
+        }
+        androidx.compose.runtime.CompositionLocalProvider(
+            LocalSongfyBackdrop provides libraryBackdrop,
+        ) {
+            PlaylistGlassPopupMenu(
+                expanded = showOverflowMenu && activeSection == null,
+                onDismissRequest = { showOverflowMenu = false },
+                actions = libraryPopupActions,
+                dark = isDark,
+            )
+        }
     }
 }
 
@@ -941,7 +933,7 @@ private fun LibraryTileContextMenu(
     onTogglePin: () -> Unit,
     onRequestDelete: (() -> Unit)?,
 ) {
-    DropdownMenu(
+    LiquidGlassDropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
     ) {

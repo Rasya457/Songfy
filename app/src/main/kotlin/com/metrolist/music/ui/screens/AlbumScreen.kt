@@ -81,6 +81,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastForEachReversed
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.media3.exoplayer.offline.Download
+import androidx.media3.exoplayer.offline.DownloadService
 import androidx.navigation.NavController
 import coil3.compose.AsyncImage
 import com.metrolist.music.LocalDatabase
@@ -92,12 +93,16 @@ import com.metrolist.music.R
 import com.metrolist.music.constants.HideExplicitKey
 import com.metrolist.music.constants.HideVideoSongsKey
 import com.metrolist.music.db.entities.Album
+import com.metrolist.music.extensions.toMediaItem
+import com.metrolist.music.playback.ExoDownloadService
 import com.metrolist.music.playback.queues.LocalAlbumRadio
 import com.metrolist.music.ui.component.ClickableArtistText
 import com.metrolist.music.ui.component.LocalMenuState
 import com.metrolist.music.ui.component.NavigationTitle
+import com.metrolist.music.ui.component.GlassPopupMenuAction
 import com.metrolist.music.ui.component.PlaylistDynamicBackground
 import com.metrolist.music.ui.component.PlaylistFloatingTopBar
+import com.metrolist.music.ui.component.PlaylistGlassPopupMenu
 import com.metrolist.music.ui.component.SongListItem
 import com.metrolist.music.ui.component.YouTubeGridItem
 import com.metrolist.music.ui.component.applePressScale
@@ -212,6 +217,7 @@ fun AlbumScreen(
     val backdrop = rememberLayerBackdrop()
     val dummyFocusRequester = remember { FocusRequester() }
     val emptyQuery = remember { TextFieldValue() }
+    var showAlbumPopup by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalContentColor provides Color.White) {
@@ -447,10 +453,10 @@ fun AlbumScreen(
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Icon(
-                                                painter = painterResource(R.drawable.more_vert),
+                                                imageVector = com.songfy.ui.icons.SongfyIcons.Ellipsis,
                                                 contentDescription = null,
                                                 tint = Color.White,
-                                                modifier = Modifier.size(22.dp),
+                                                modifier = Modifier.size(20.dp),
                                             )
                                         }
                                     }
@@ -495,8 +501,10 @@ fun AlbumScreen(
                                     },
                                 ) {
                                     Icon(
-                                        painter = painterResource(R.drawable.more_vert),
+                                        imageVector = com.songfy.ui.icons.SongfyIcons.Ellipsis,
                                         contentDescription = null,
+                                        tint = Color.White.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(18.dp),
                                     )
                                 }
                             }
@@ -630,15 +638,86 @@ fun AlbumScreen(
                 onSearchClick = null,
                 onShareClick = null,
                 onMoreClick = {
-                    albumWithSongs?.let { aws ->
-                        menuState.show {
-                            AlbumMenu(
-                                originalAlbum = Album(aws.album, aws.artists),
-                                onDismiss = menuState::dismiss,
-                            )
-                        }
+                    if (albumWithSongs != null) {
+                        showAlbumPopup = !showAlbumPopup
                     }
                 },
+            )
+
+            val currentAws = albumWithSongs
+            val albumPopupActions = remember(currentAws, downloadState) {
+                buildList {
+                    if (currentAws != null && currentAws.songs.isNotEmpty()) {
+                        add(
+                            GlassPopupMenuAction(
+                                iconRes = R.drawable.playlist_play,
+                                label = context.getString(R.string.play_next),
+                                onClick = {
+                                    playerConnection.playNext(currentAws.songs.map { it.toMediaItem() })
+                                },
+                            ),
+                        )
+                        add(
+                            GlassPopupMenuAction(
+                                iconRes = R.drawable.queue_music,
+                                label = context.getString(R.string.add_to_queue),
+                                onClick = {
+                                    playerConnection.addToQueue(currentAws.songs.map { it.toMediaItem() })
+                                },
+                            ),
+                        )
+                        add(
+                            GlassPopupMenuAction(
+                                iconRes = when (downloadState) {
+                                    Download.STATE_COMPLETED -> R.drawable.offline
+                                    else -> R.drawable.download
+                                },
+                                label = when (downloadState) {
+                                    Download.STATE_COMPLETED -> context.getString(R.string.remove_download)
+                                    Download.STATE_DOWNLOADING -> context.getString(R.string.downloading)
+                                    else -> context.getString(R.string.action_download)
+                                },
+                                onClick = {
+                                    when (downloadState) {
+                                        Download.STATE_COMPLETED, Download.STATE_DOWNLOADING -> {
+                                            currentAws.songs.forEach { song ->
+                                                DownloadService.sendRemoveDownload(
+                                                    context,
+                                                    ExoDownloadService::class.java,
+                                                    song.id,
+                                                    false,
+                                                )
+                                            }
+                                        }
+                                        else -> {
+                                            currentAws.songs.forEach { downloadUtil.download(it) }
+                                        }
+                                    }
+                                },
+                            ),
+                        )
+                        add(
+                            GlassPopupMenuAction(
+                                iconRes = R.drawable.more_horiz,
+                                label = context.getString(R.string.more_options),
+                                onClick = {
+                                    menuState.show {
+                                        AlbumMenu(
+                                            originalAlbum = Album(currentAws.album, currentAws.artists),
+                                            onDismiss = menuState::dismiss,
+                                        )
+                                    }
+                                },
+                            ),
+                        )
+                    }
+                }
+            }
+
+            PlaylistGlassPopupMenu(
+                expanded = showAlbumPopup,
+                onDismissRequest = { showAlbumPopup = false },
+                actions = albumPopupActions,
             )
         }
     }

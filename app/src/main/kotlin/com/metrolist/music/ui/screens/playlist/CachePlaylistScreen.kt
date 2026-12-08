@@ -283,7 +283,7 @@ fun CachePlaylistScreen(
                                     }
                                 }) {
                                     Icon(
-                                        painter = painterResource(R.drawable.more_vert),
+                                        imageVector = com.songfy.ui.icons.SongfyIcons.Ellipsis,
                                         contentDescription = null
                                     )
                                 }
@@ -451,7 +451,7 @@ fun CachePlaylistScreen(
                         }
                     ) {
                         Icon(
-                            painter = painterResource(R.drawable.more_vert),
+                            imageVector = com.songfy.ui.icons.SongfyIcons.Ellipsis,
                             contentDescription = null
                         )
                     }
@@ -624,7 +624,7 @@ private fun CachePlaylistHeader(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        painter = painterResource(R.drawable.more_vert),
+                        imageVector = com.songfy.ui.icons.SongfyIcons.Ellipsis,
                         contentDescription = null,
                         modifier = Modifier.size(24.dp)
                     )
