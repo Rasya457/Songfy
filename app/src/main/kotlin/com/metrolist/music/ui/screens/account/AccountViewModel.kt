@@ -2,6 +2,8 @@ package com.metrolist.music.ui.screens.account
 
 import android.app.Activity
 import android.content.Context
+import android.webkit.CookieManager
+import android.webkit.WebStorage
 import androidx.compose.runtime.Immutable
 import androidx.datastore.preferences.core.edit
 import androidx.lifecycle.ViewModel
@@ -18,12 +20,14 @@ import com.metrolist.music.db.MusicDatabase
 import com.metrolist.music.utils.dataStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @Immutable
@@ -206,7 +210,25 @@ class AccountViewModel @Inject constructor(
                 prefs.remove(VisitorDataKey)
             }
             YouTube.cookie = null
-            _state.update { it.copy(statusMessage = "Akun YouTube Music berhasil diputuskan.") }
+            YouTube.dataSyncId = null
+            YouTube.visitorData = null
+            YouTube.useLoginForBrowse = false
+            withContext(Dispatchers.Main) {
+                runCatching {
+                    val cookieManager = CookieManager.getInstance()
+                    cookieManager.removeAllCookies(null)
+                    cookieManager.flush()
+                    WebStorage.getInstance().deleteAllData()
+                }
+            }
+            _state.update {
+                it.copy(
+                    isYtmLoggedIn = false,
+                    ytmAccountName = "",
+                    ytmAccountEmail = "",
+                    statusMessage = "Akun YouTube Music berhasil diputuskan.",
+                )
+            }
         }
     }
 

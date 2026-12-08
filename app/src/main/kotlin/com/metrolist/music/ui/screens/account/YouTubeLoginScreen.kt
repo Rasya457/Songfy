@@ -173,7 +173,12 @@ fun YouTubeLoginScreen(
                         }
                     }
 
-                    loadUrl("https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmusic.youtube.com")
+                    val loginUrl = "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmusic.youtube.com"
+                    val cm = CookieManager.getInstance()
+                    cm.removeAllCookies {
+                        cm.flush()
+                        loadUrl(loginUrl)
+                    }
                     webView = this
                 }
             },

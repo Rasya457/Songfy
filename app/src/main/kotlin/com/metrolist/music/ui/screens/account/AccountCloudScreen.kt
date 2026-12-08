@@ -83,6 +83,7 @@ fun AccountCloudScreen(
 
     var showSpotifyImportDialog by rememberSaveable { mutableStateOf(false) }
     var showYtmDisconnectDialog by remember { mutableStateOf(false) }
+    var showGoogleSignOutDialog by remember { mutableStateOf(false) }
 
     val (discordEnabled, onDiscordEnabledChange) = rememberPreference(EnableDiscordRPCKey, defaultValue = false)
     val discordUsername by rememberPreference(DiscordUsernameKey, defaultValue = "")
@@ -114,7 +115,11 @@ fun AccountCloudScreen(
         AlertDialog(
             onDismissRequest = { showYtmDisconnectDialog = false },
             title = { Text("Putuskan YouTube Music?") },
-            text = { Text("Akun ${state.ytmAccountName.ifBlank { "YouTube Music" }} akan dikeluarkan dari perangkat ini.") },
+            text = {
+                Text(
+                    "Apakah kamu yakin ingin memutuskan hubungan akun ${state.ytmAccountName.ifBlank { "YouTube Music" }} dari perangkat ini? Sesi dan cookie YouTube Music akan dihapus.",
+                )
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -127,6 +132,33 @@ fun AccountCloudScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showYtmDisconnectDialog = false }) {
+                    Text("Batal")
+                }
+            },
+        )
+    }
+
+    if (showGoogleSignOutDialog) {
+        val currentGoogle = state.googleUser
+        AlertDialog(
+            onDismissRequest = { showGoogleSignOutDialog = false },
+            title = { Text("Keluar dari akun Google?") },
+            text = {
+                val accountLabel = currentGoogle?.email?.ifBlank { currentGoogle.displayName } ?: "akun Google"
+                Text("Apakah kamu yakin ingin keluar dari $accountLabel? Kamu akan beralih ke mode Guest.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.signOutGoogle(activity)
+                        showGoogleSignOutDialog = false
+                    },
+                ) {
+                    Text("Keluar", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showGoogleSignOutDialog = false }) {
                     Text("Batal")
                 }
             },
@@ -303,7 +335,7 @@ fun AccountCloudScreen(
                     color = dividerColor,
                 )
 
-                // Compact Backup / Restore / Sign out actions
+                // Cloud Backup / Restore actions (Sign Out is separated at the bottom)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -326,16 +358,17 @@ fun AccountCloudScreen(
                         onClick = { viewModel.restoreNow() },
                         modifier = Modifier.weight(1f),
                     )
-                    CloudPillAction(
-                        label = "Keluar",
-                        enabled = !state.isSyncing,
-                        background = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
-                        textColor = MaterialTheme.colorScheme.error,
-                        onClick = { viewModel.signOutGoogle(activity) },
-                    )
                 }
             }
         }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "Menyimpan lagu disukai & playlist lokal ke cloud. Riwayat putar online mengikuti akun YouTube Music.",
+            color = secondaryText,
+            fontSize = 12.5.sp,
+            lineHeight = 17.sp,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
 
         Spacer(Modifier.height(24.dp))
 
@@ -350,12 +383,9 @@ fun AccountCloudScreen(
                     .clickable(
                         interactionSource = ytmInteraction,
                         indication = null,
+                        enabled = !state.isYtmLoggedIn,
                     ) {
-                        if (state.isYtmLoggedIn) {
-                            showYtmDisconnectDialog = true
-                        } else {
-                            navController.navigate("youtube_login")
-                        }
+                        navController.navigate("youtube_login")
                     }
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -387,12 +417,41 @@ fun AccountCloudScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Icon(
-                    painter = painterResource(R.drawable.navigate_next),
-                    contentDescription = null,
-                    tint = chevronColor,
-                    modifier = Modifier.size(20.dp),
+                if (!state.isYtmLoggedIn) {
+                    Icon(
+                        painter = painterResource(R.drawable.navigate_next),
+                        contentDescription = null,
+                        tint = chevronColor,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+
+            if (state.isYtmLoggedIn) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 16.dp),
+                    thickness = 0.5.dp,
+                    color = dividerColor,
                 )
+                val disconnectInteraction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable(
+                            interactionSource = disconnectInteraction,
+                            indication = null,
+                        ) { showYtmDisconnectDialog = true }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text(
+                        text = "Putuskan YouTube Music",
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
             }
         }
         Spacer(Modifier.height(8.dp))
@@ -638,6 +697,33 @@ fun AccountCloudScreen(
             lineHeight = 17.sp,
             modifier = Modifier.padding(horizontal = 4.dp),
         )
+
+        if (state.googleUser != null) {
+            Spacer(Modifier.height(28.dp))
+            SettingsGroupCard {
+                val signOutInteraction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 50.dp)
+                        .applePressScale(signOutInteraction, pressedScale = 0.98f)
+                        .clickable(
+                            interactionSource = signOutInteraction,
+                            indication = null,
+                            enabled = !state.isSyncing,
+                        ) { showGoogleSignOutDialog = true }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Keluar dari Akun Google",
+                        color = if (!state.isSyncing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.error.copy(alpha = 0.45f),
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
     }
 }
 
