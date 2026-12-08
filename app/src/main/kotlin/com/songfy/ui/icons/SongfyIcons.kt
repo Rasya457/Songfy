@@ -30,6 +30,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.metrolist.music.ui.screens.Screens
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 // Ukuran + warna ala BitChord / Apple Music:
 // ikon tab 28dp (bukan 24dp), label 10sp, aktif putih penuh, mati putih 65%.
@@ -1052,6 +1055,52 @@ object SongfyIcons {
                 moveTo(13.5f, 13.5f); lineTo(18.5f, 13.5f)
                 moveTo(16f, 13.5f); lineTo(16f, 18.5f)
                 moveTo(13.5f, 18.5f); lineTo(18.5f, 18.5f)
+            }
+        }.build()
+    }
+
+    /** Gear — roda gigi iOS 8 gigi + lingkaran dalam (gearshape). */
+    val Gear: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "songfy_gear",
+            defaultWidth = 24.dp, defaultHeight = 24.dp,
+            viewportWidth = 24f, viewportHeight = 24f,
+        ).apply {
+            val cx = 12f
+            val cy = 12f
+            val rValley = 6.9f
+            val rPeak = 9.0f
+            val toothHalfDeg = 8.0
+            val valleyHalfDeg = 22.5
+            fun pt(r: Float, deg: Double): Pair<Float, Float> {
+                val rad = deg * PI / 180.0
+                return (cx + r * cos(rad).toFloat()) to (cy + r * sin(rad).toFloat())
+            }
+            path(
+                stroke = stroke, strokeLineWidth = 2.0f,
+                strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round,
+            ) {
+                for (i in 0 until 8) {
+                    val centerDeg = i * 45.0
+                    val (v1x, v1y) = pt(rValley, centerDeg - valleyHalfDeg)
+                    val (p1x, p1y) = pt(rPeak, centerDeg - toothHalfDeg)
+                    val (p2x, p2y) = pt(rPeak, centerDeg + toothHalfDeg)
+                    val (v2x, v2y) = pt(rValley, centerDeg + valleyHalfDeg)
+                    if (i == 0) moveTo(v1x, v1y) else lineTo(v1x, v1y)
+                    lineTo(p1x, p1y)
+                    lineTo(p2x, p2y)
+                    lineTo(v2x, v2y)
+                }
+                close()
+            }
+            path(
+                stroke = stroke, strokeLineWidth = 2.0f,
+                strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(15.0f, 12.0f)
+                arcToRelative(3.0f, 3.0f, 0f, true, true, -6.0f, 0f)
+                arcToRelative(3.0f, 3.0f, 0f, true, true, 6.0f, 0f)
+                close()
             }
         }.build()
     }
